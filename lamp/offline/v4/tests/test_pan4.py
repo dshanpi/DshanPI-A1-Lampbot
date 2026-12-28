@@ -91,6 +91,23 @@ class TestPan(unittest.TestCase):
         self.assertTrue(0<follow.velocity<=22.)
         self.assertEqual(follow.stamp,1.)
 
+    def test_walking_pan_slows_on_one_missing_frame_then_stops_on_sustained_loss(self):
+        a=SimpleNamespace(goal=[2100],pos=[2100],feedback=[[2100]],hold=False,pan_acc=2)
+        follow=WalkingPan()
+        follow.record(1.,2100)
+        follow.see(1.,1.,(('nose',270),-20))
+        follow.last=1.02
+        follow.velocity=55.
+        follow.missed(1.04,1.03)
+        follow.drive(a,1.04)
+        self.assertEqual(follow.brake,'gap')
+        self.assertLessEqual(follow.velocity,55.)
+        for i in range(3,24):
+            t=1.+.02*i
+            follow.drive(a,t)
+        self.assertEqual(follow.velocity,0.)
+        self.assertEqual(follow.stamp,1.)
+
     def test_pan_filter_never_reverses_to_compensate_at_cruise(self):
         for direction in (-1,1):
             a=SimpleNamespace(goal=[2100],pos=[2100],feedback=[[2100]],hold=False)

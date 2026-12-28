@@ -94,6 +94,7 @@ def edge_speed(distance,vmax=MAX_V,amax=MAX_A,jmax=MAX_J):
 class PanFollow(CenterFollow):
     max_acceleration=MAX_A
     max_jerk=MAX_J
+    missed_grace=0.
 
     def reset(self):
         super().reset()
@@ -162,7 +163,8 @@ class PanFollow(CenterFollow):
         age=self.last-self.stamp
         gap=self.invalid_stamp>self.stamp or self.last-self.received>=.11
         lost=(age>=.21 or self.last-self.received>=.17 or
-              (gap and (abs(self.velocity)>=30. or self.loss is not None)))
+              (gap and (self.loss is not None or
+                        (abs(self.velocity)>=30. and self.last-self.received>=self.missed_grace))))
         self.brake = ('loss' if lost else 'gap' if gap else 'timeout' if end < self.max_speed else
                       'edge' if desired < lo or desired > hi else '')
         if not lost:
@@ -220,6 +222,8 @@ class WalkingTravelPan(PanCompliance):
         super().reset()
         self.last_position=None
         self.shaft_rate=0.
+        self.breakaway_trim=0.
+        self.packet_rate=None
         self.path_rate=0.
         self.command=None
 
@@ -233,6 +237,7 @@ class WalkingTravelPan(PanCompliance):
         self.last_position=position
         if last_position is None or stamp is None or not .010<=t-stamp<=.040:
             self.shaft_rate=self.path_rate=0.
+            self.packet_rate=None
             self.command=float(goal)
             return goal
         if round(self.command)!=goal:
@@ -242,18 +247,24 @@ class WalkingTravelPan(PanCompliance):
         acceleration=clamp((velocity-self.path_rate)/dt,-184.,184.)
         self.path_rate=velocity
         self.shaft_rate+=(position-last_position-self.shaft_rate*dt)/(.060+dt)
+        rate=self.shaft_rate if self.packet_rate is None else self.packet_rate
+        self.packet_rate=rate+(position-last_position-rate*dt)/(.025+dt)
         if abs(velocity)<.1:
             return goal
         direction=math.copysign(1.,velocity)
         # Take up the change in load as the planned velocity crosses zero.
         lead=4.*math.tanh((velocity+.07*acceleration)/16.)
+        extra=0.
         if self.assist:
             # Keep a rolling reference ahead of a stationary shaft. Fade
             # the correction as soon as measured motion reaches demand.
             deficit=abs(velocity)-max(0.,direction*self.shaft_rate)
             blend=clamp((deficit-5.)/24.,0.,1.)
             needed=direction*(position-path)+8.5
-            lead+=direction*blend*clamp(needed-direction*lead,0.,6.)
+            extra=direction*blend*clamp(needed-direction*lead,0.,6.)
+        tau=.045 if extra*self.breakaway_trim<=0 or abs(extra)>abs(self.breakaway_trim) else .17
+        self.breakaway_trim+=dt/(tau+dt)*(extra-self.breakaway_trim)
+        lead+=self.breakaway_trim
         offset=clamp(lead+.25*(compensated-round(path)),-self.lead_limit,self.lead_limit)
         delta=abs(path-previous)
         # Keep sending a moving reference as the shaft breaks loose.
@@ -271,6 +282,9 @@ class WalkingPan(PanFollow):
     max_speed=108.
     max_acceleration=184.
     max_jerk=960.
+    # Briefly coast down on one dropped pose, before committing to the
+    # loss ramp. Neither a missing nor a duplicate frame extends the deadline.
+    missed_grace=.115
 
     def reset(self):
         super().reset()

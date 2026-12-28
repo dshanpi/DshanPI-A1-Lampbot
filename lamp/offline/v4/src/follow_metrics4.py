@@ -136,8 +136,66 @@ def measure(path):
                 **encoder_speeds(times,positions), **turn_response(turns))
 
 
+def wrist_motion(path):
+    """Encoder pauses while the issued pitch trajectory moves at >=24 ticks/s."""
+    window=deque()
+    start=prior=None
+    flat=active=0.
+    pauses=[]
+    speeds=[]
+    errors=[]
+    with path.open() as stream:
+        for line in stream:
+            row=json.loads(line)
+            t=row['at']
+            if start is None and row['stage']=='notice':
+                start=t
+            if start is None or not 2<t-start<50:
+                continue
+            if row['stage']!='notice' or (window and t-window[-1][0]>=.055):
+                window.clear()
+            if row['stage']=='notice':
+                d=row['data']
+                window.append((t,d['ticks'][3],d['goals'][3]))
+            while window and t-window[0][0]>.12:
+                window.popleft()
+            commanded=0.
+            if window and t-window[0][0]>.08:
+                dt=t-window[0][0]
+                _,old,goal=window[0]
+                commanded=(d['goals'][3]-goal)/dt
+            if abs(commanded)>=24:
+                measured=(d['ticks'][3]-old)/dt
+                speeds.append(abs(measured))
+                errors.append(abs(measured-commanded))
+                if prior and prior[2]*commanded>0 and t-prior[0]<.055:
+                    active+=t-prior[0]
+                    if d['ticks'][3]==prior[1]:
+                        flat+=t-prior[0]
+                    else:
+                        pauses.append(flat)
+                        flat=0.
+                else:
+                    pauses.append(flat)
+                    flat=0.
+                prior=t,d['ticks'][3],commanded
+            else:
+                pauses.append(flat)
+                flat=0.
+                prior=None
+    pauses.append(flat)
+    return dict(moving_s=round(active,2),pauses_100ms=sum(v>=.100 for v in pauses),
+                longest_pause_ms=round(1000*max(pauses)),
+                encoder_speed_median=round(median(speeds),1) if speeds else None,
+                speed_error_median=round(median(errors),1) if errors else None)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('logs', nargs='+', type=Path)
-    for log in parser.parse_args().logs:
+    parser.add_argument('--wrist',action='store_true',help='also measure moving pitch-wrist intervals')
+    args=parser.parse_args()
+    for log in args.logs:
         print(log.name, json.dumps(measure(log)))
+        if args.wrist:
+            print('wrist',json.dumps(wrist_motion(log)))

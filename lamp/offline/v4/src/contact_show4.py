@@ -9,7 +9,7 @@ from lamp_arm import Arm, RANGE, guard, load, pack, store
 from light_program import select
 from powerwatch4 import IDS, sample
 from pan_damping import PanCompliance
-from center_follow import GAIN
+from center_follow import GAIN, s_curve
 from pan4 import TravelPan, WalkingPan, reverse_crawl_blend
 from scene4 import Show
 from scenes import AXIS
@@ -164,7 +164,8 @@ class FromLook(Show):
         # Detector coordinates have already been mapped back to the raw frame.
         # Camera down is perpendicular to the calibrated pan axis, toward +X.
         error=(x-.5)*640*AXIS[1]-(y-.5)*360*AXIS[0]
-        continuous=self.face_solution is not None and self.last_seen-self.face_stamp<.24
+        elapsed=self.last_seen-self.face_stamp
+        continuous=0<elapsed<.24
         self.face_error=error
         self.face_stamp=self.last_seen
         pitch=self.pitch_at(self.face_stamp)
@@ -174,7 +175,17 @@ class FromLook(Show):
             return
         yaw,tilt=face_bearing(d['point'],pitch)
         target=pitch+tilt/RAD_PER_TICK
-        self.filtered_pitch=self.filtered_pitch+.42*(target-self.filtered_pitch) if continuous else target
+        if continuous:
+            # Estimate the person's motion in joint coordinates. Counting
+            # our own camera tilt as subject motion causes a twitch on reversal.
+            pole=math.exp(-elapsed/.14)
+            predicted=self.filtered_pitch+self.subject_pitch_rate*elapsed
+            residual=target-predicted
+            self.filtered_pitch=predicted+(1.-pole*pole)*residual
+            self.subject_pitch_rate=max(-70.,min(70.,self.subject_pitch_rate+(1.-pole)**2*residual/elapsed))
+        else:
+            self.filtered_pitch=target
+            self.subject_pitch_rate=0.
         self.face_solution=dict(yaw_deg=round(math.degrees(yaw),3),
                                 pitch_deg=round(math.degrees(tilt),3),
                                 pan_ticks=round(pan+yaw/RAD_PER_TICK),
@@ -233,6 +244,9 @@ class FromLook(Show):
         self.neutral=self.a.goal[:]
         self.face_offset=0.
         self.face_speed=0.
+        self.face_acceleration=0.
+        self.subject_pitch_rate=0.
+        self.filtered_pitch=self.a.pos[3]
         self.face_error=None
         self.face_stamp=-1.
         self.face_clock=t
@@ -296,8 +310,10 @@ class FromLook(Show):
             return self.cue_pose(t,pan)
         step=min(.026,dt) if 0<=dt<=.080 else 0.
         when=min(self.cue_time+step,self.cue_path.duration)
-        pose=self.cue_path.sample(when)
-        pose[3]+=round(self.face_offset)
+        point,_=self.cue_path.evaluate(when)
+        point=list(point)
+        point[3]+=self.face_offset
+        pose=[round(x) for x in point]
         self.pending_cue=(when,pose[3:])
         for i in (3,4):
             pose[i]=self.a.goal[i]+max(-2,min(2,pose[i]-self.a.goal[i]))
@@ -335,15 +351,27 @@ class FromLook(Show):
     def notice_pose(self,t,pan):
         dt=t-self.face_clock
         self.face_clock=t
-        if 0<dt<=.080 and self.sent_pitch in (None,self.a.goal[3]):
+        if 0<dt<=.080:
             demand=0.
-            if not self.waiting_person and self.face_solution is not None and t-self.face_stamp<=.24 and t<self.timeout:
-                e=self.filtered_pitch-(self.neutral[3]+self.face_offset)
-                demand=max(-62.,min(62.,1.22*(max(0.,e-5.)+min(0.,e+5.))))
-            self.face_speed+=max(-165.*dt,min(165.*dt,demand-self.face_speed))
-            self.face_offset=max(-145.,min(145.,self.face_offset+self.face_speed*dt))
+            age=t-self.face_stamp
+            if not self.waiting_person and age<=.22 and t<self.timeout:
+                # Include shaft feedback without counteracting an intentional nod.
+                cue_pitch=self.a.goal[3]-(self.neutral[3]+self.face_offset)
+                shaft=self.a.pos[3]-cue_pitch
+                demand=self.subject_pitch_rate+1.5*(self.filtered_pitch+
+                        self.subject_pitch_rate*min(.12,age+.04)-shaft)
+                if abs(self.subject_pitch_rate)<4 and abs(self.filtered_pitch-shaft)<5:
+                    demand=0.
+            accepted=self.sent_pitch in (None,self.a.goal[3])
+            self.face_speed,self.face_acceleration=s_curve(self.face_speed,self.face_acceleration,
+                    demand if accepted else 0.,dt,62.,165.,900.)
+            if accepted:
+                target=self.face_offset+self.face_speed*dt
+                self.face_offset=max(-145.,min(145.,target))
+                if self.face_offset!=target:
+                    self.face_speed=self.face_acceleration=0.
         else:
-            self.face_speed=0.
+            self.face_speed=self.face_acceleration=0.
         if self.waiting_person:
             if self.missing_since is None:
                 self.missing_since=self.last_seen
@@ -422,6 +450,13 @@ class FromLook(Show):
                 # each short negative packet before the next control tick.
                 ahead=max(0,reference-q[0])
                 speed=max(12,round(abs(velocity)+2.*(ahead-3)))
+            if self.c.phase=='notice' and abs(velocity)>24:
+                measured=self.follow.servo_filter.packet_rate
+                if measured is not None:
+                    along=measured if velocity>0 else -measured
+                    blend=min(1.,(abs(velocity)-24.)/16.)
+                    trim=max(-16.,min(16.,.32*(abs(velocity)-along)))
+                    speed=max(12,round(speed+blend*trim))
             caps[1]=min(caps[1],speed)
         return super().send(q,caps) and endpoint
 
@@ -815,7 +850,7 @@ def desk_return(h):
     return Curve(q,[(READ,32)])
 
 
-def held_scan_return(h):
+def held_scan_return(h,*,allow_relief=False):
     q,p=h['raw_goals'],h['ticks']
     neutral=q[3]==HIGH[3]
     # A held vertical scan may have stopped with a small pitch command
@@ -826,7 +861,7 @@ def held_scan_return(h):
     # For a stopped face gesture, verify the loaded support and that both
     # wrist references have finished their last command before blending home.
     face=(abs(q[3]-HIGH[3])<=187 and abs(q[4]-HIGH[4])<=28 and
-          diff(p[1:3],LOOK[1:3])<=22 and abs(p[3]-q[3])<=18 and abs(p[4]-q[4])<=8 and
+          diff(p[1:3],LOOK[1:3])<=22 and abs(p[3]-q[3])<=(27 if allow_relief else 18) and abs(p[4]-q[4])<=8 and
           all(r[0]==g for r,g in zip(h['feedback'],q)) and
           all(v<limit for v,limit in zip(h.get('load',[1000]*5),(156,265,485,245,145))))
     return (min(LEFT,RIGHT)<=q[0]<=max(LEFT,RIGHT) and abs(p[0]-q[0])<=12 and
@@ -840,9 +875,24 @@ def recenter_held_scan(fd,h,capture,cancelled,record):
     q=h['raw_goals']
     for _ in range(12):
         h=capture('scan_return_check')
-        guard(held_scan_return(h) and h['raw_goals']==q and min(h['volts'])>=5.,
+        guard(held_scan_return(h,allow_relief=True) and h['raw_goals']==q and min(h['volts'])>=5.,
               'scan hold changed before return')
         time.sleep(.10)
+    origin=h['ticks'][3]
+    for _ in range(12):
+        if held_scan_return(h):
+            break
+        # Only retract accumulated demand toward the stationary shaft. No
+        # other joint moves until the normal return entry is verified again.
+        q=q[:]
+        q[3]+=1 if h['ticks'][3]>q[3] else -1
+        cancelled()
+        sync_positions(fd,{4:q[3]},{4:18})
+        time.sleep(.15)
+        h=capture('held_pitch_relief')
+        guard(h['raw_goals']==q and abs(h['ticks'][3]-origin)<=3 and min(h['volts'])>=5.
+              and held_scan_return(h,allow_relief=True),'pitch relief hold changed')
+    guard(held_scan_return(h),'pitch relief did not reach normal return range')
     if q!=HIGH:
         coordinated(fd,h,capture,cancelled,record,Curve(q,[(HIGH,45)]),full=True,rolling=True)
     return capture('return_centered')
@@ -977,7 +1027,7 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
         frame=load('target.json')
         guard(0<=time.monotonic()-frame.get('stamp',-1)<.45,'missing live lamp camera')
         if bench is not None:
-            return bench.frame(time.monotonic(),scene.c.a.pos[0])
+            return bench.frame(time.monotonic(),scene.c.a.pos[0],scene.c.a.pos[3])
         return frame
     with dispatch():
         cancelled()

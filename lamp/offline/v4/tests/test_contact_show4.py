@@ -282,6 +282,46 @@ class ContactSceneTest(unittest.TestCase):
         h['ticks'][2]+=35
         self.assertFalse(held_scan_return(h))
 
+    def test_stopped_face_tracking_retracts_only_wrist_bias_before_return(self):
+        from contact_show4 import recenter_held_scan
+        goal=[2280,*HIGH[1:3],2712,HIGH[4]]
+        writes=[]
+        def capture(stage):
+            return dict(raw_goals=goal[:],ticks=[2280,1500,2172,2736,2586],
+                        actual_caps=[1000]*5,torque_on=[1]*5,locked=[1]*5,volts=[5.2]*5,
+                        load=[0,128,104,200,56],feedback=[[g,0,0,0,0,0] for g in goal])
+        def send(fd,changes,caps):
+            self.assertEqual(changes,{4:goal[3]+1})
+            goal[3]=changes[4]
+            writes.append(goal[3])
+        h=capture('start')
+        self.assertFalse(held_scan_return(h))
+        self.assertTrue(held_scan_return(h,allow_relief=True))
+        with patch('contact_show4.time.sleep'),patch('contact_show4.sync_positions',send),patch('contact_rise4.coordinated') as move:
+            recenter_held_scan(None,h,capture,lambda:None,None)
+        self.assertEqual(writes,list(range(2713,2719)))
+        move.assert_called_once()
+        self.assertTrue(held_scan_return(move.call_args.args[1]))
+
+    def test_confirmed_hold_pauses_only_the_small_error_wrist_clock(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        for error,clock in ((12,.60),(21,.40)):
+            a.pos[3]=a.goal[3]+error
+            show.last=.98
+            show.confirm=1
+            show.review_started=.80
+            show.review_goals=a.goal[:]
+            show.axis_time=[.40]*5
+            with patch.object(show,'safety'):
+                show.run(1.,{})
+            self.assertAlmostEqual(show.axis_time[3],clock)
+            self.assertEqual(show.axis_time[:3],[.40]*3)
+
     def test_rolling_lift_arrives_without_rewriting_stationary_roll(self):
         for start,finish in ((READ,HIGH),(HIGH,READ)):
             path=Curve(start,[(finish,50)])
@@ -596,6 +636,18 @@ class ContactSceneTest(unittest.TestCase):
             y,p=face_bearing(point,LOOK[3]+start)
             self.assertAlmostEqual(y,pan,places=5)
             self.assertAlmostEqual(p,tilt,places=5)
+
+    def test_moving_face_projection_follows_both_measured_axes_at_camera_rate(self):
+        from follow_bench4 import MovingFace
+        from contact_show4 import face_bearing,RAD_PER_TICK
+        import math
+        target=MovingFace()
+        target.frame(0.,LOOK[0],LOOK[3])
+        obs=target.frame(5.,LOOK[0]-25,LOOK[3]+12)
+        self.assertIs(target.frame(5.02,LOOK[0],LOOK[3]),obs)
+        pan,tilt=face_bearing(obs['nose'],LOOK[3]+12)
+        self.assertAlmostEqual(pan/RAD_PER_TICK,25+125*math.sin(2*.68),places=4)
+        self.assertAlmostEqual(tilt/RAD_PER_TICK,-12+70*math.sin(2*.67),places=4)
 
     def test_restart_from_live_desktop(self):
         h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,raw_goals=READ[:],

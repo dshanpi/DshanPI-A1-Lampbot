@@ -562,6 +562,12 @@ class Show:
                 paused=t-self.review_started
                 self.limit+=paused
                 if self.path:self.deadline+=paused
+                # The wrist had no new trajectory setpoints during this hold.
+                # Exclude only verified hold time below the stall-error band.
+                # A wrist still outside that band keeps its original clock.
+                if (c.phase=='notice' and self.axis_time[3]<=self.review_started and
+                        abs(self.review_goals[3]-self.a.pos[3])<self.axis_travel_limit(3)):
+                    self.axis_time[3]+=paused
             return
         cruise_path=self.path if c.phase in ('rise','fold','to_read','to_look') else None
         ceiling=self.recovery_ceiling(t,cruise_path)
