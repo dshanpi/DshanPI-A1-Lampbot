@@ -222,6 +222,11 @@ class FromLook(Show):
                 # Meter each packet at walking speed. Allow the reference
                 # to catch up in proportion to its measured following error.
                 speed=min(speed,round(1.12*velocity+3.+3.*max(0,goal-reference)))
+            if self.c.phase=='notice' and velocity<0 and abs(velocity)>18:
+                # Leave a small rolling target queue instead of exhausting
+                # each short negative packet before the next control tick.
+                ahead=max(0,reference-q[0])
+                speed=max(12,round(abs(velocity)+2.*(ahead-3)))
             caps[1]=min(caps[1],speed)
         return super().send(q,caps) and endpoint
 

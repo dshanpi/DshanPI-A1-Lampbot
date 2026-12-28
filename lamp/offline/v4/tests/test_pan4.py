@@ -7,6 +7,39 @@ from pan4 import GAIN, PanFollow, TravelPan, WalkingPan, WalkingTravelPan, LEFT,
 
 
 class TestPan(unittest.TestCase):
+    def test_reference_keeps_advancing_when_shaft_catches_up(self):
+        for direction in (1,-1):
+            a=SimpleNamespace(goal=[2100],pos=[2100],feedback=[[2100]],hold=False)
+            filt=WalkingTravelPan()
+            filt.assist=True
+            filt.lead_limit=9.
+            consecutive=0
+            for i in range(25):
+                old=a.goal[0]
+                path=2100+direction*.9*i
+                if i>=10:
+                    a.pos[0]=old
+                q=filt.step(a,1.+i*.02,path)
+                a.goal[0]=a.feedback[0][0]=q
+                consecutive=consecutive+1 if q==old else 0
+                self.assertLessEqual(consecutive,2)
+
+    def test_still_shaft_gets_bounded_lead_on_both_sides(self):
+        for direction in (1,-1):
+            a=SimpleNamespace(goal=[2100],pos=[2100],feedback=[[2100]],hold=False)
+            filt=WalkingTravelPan()
+            filt.assist=True
+            filt.lead_limit=9.
+            for tick in range(8):
+                path=2100.+direction*.60*tick
+                old=a.goal[0]
+                target=filt.step(a,1.+.02*tick,path)
+                self.assertTrue(0 <= direction*(target-old) <= 3)
+                self.assertLessEqual(abs(target-path),9.5)
+                a.goal[0]=a.feedback[0][0]=target
+            self.assertGreaterEqual(direction*(target-2100),8)
+            self.assertEqual(filt.step(a,1.16,path),target)
+
     def test_walking_pan_continues_across_crawl_speed_without_countersteps(self):
         a = SimpleNamespace(goal=[2100], pos=[2100], feedback=[[2100]], hold=False)
         filt = WalkingTravelPan()

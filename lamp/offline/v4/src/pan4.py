@@ -190,7 +190,7 @@ class PanFollow(CenterFollow):
         # Same three-tick packet, feedback and calibration backstops as V3.
         if getattr(a, 'pan_acc', None) == 20 and not a.hold and lag < 15 and internal < 8:
             path = self.servo_filter.path
-            if path is None or abs(path - goal) > 6:
+            if path is None or abs(path - goal) > getattr(self.servo_filter,'path_window',6):
                 path = goal
             q = self.servo_filter.step(a, self.last, clamp(path + v * dt, RIGHT, LEFT))
             self.fraction = 0.
@@ -213,24 +213,57 @@ class PanFollow(CenterFollow):
 class WalkingTravelPan(PanCompliance):
     """A continuous velocity-dependent lead as the base changes direction."""
     lead_limit=4.
+    path_window=11
+    assist=False
+
+    def reset(self):
+        super().reset()
+        self.last_position=None
+        self.shaft_rate=0.
+        self.path_rate=0.
+        self.command=None
 
     def step(self,a,t,path):
         previous=self.path
         stamp=self.stamp
         compensated=super().step(a,t,path)
         goal=a.goal[0]
-        if stamp is None or not .010<=t-stamp<=.040:
+        position=a.pos[0]
+        last_position=self.last_position
+        self.last_position=position
+        if last_position is None or stamp is None or not .010<=t-stamp<=.040:
+            self.shaft_rate=self.path_rate=0.
+            self.command=float(goal)
             return goal
-        velocity=(path-previous)/(t-stamp)
+        if round(self.command)!=goal:
+            self.command=float(goal)
+        dt=t-stamp
+        velocity=(path-previous)/dt
+        acceleration=clamp((velocity-self.path_rate)/dt,-184.,184.)
+        self.path_rate=velocity
+        self.shaft_rate+=(position-last_position-self.shaft_rate*dt)/(.060+dt)
         if abs(velocity)<.1:
             return goal
-        # Carry the gear preload through the crawl/cruise transition.
-        # Ease it through zero on reversals without sending a counterstep.
-        lead=4.*math.tanh(velocity/23.)
+        direction=math.copysign(1.,velocity)
+        # Take up the change in load as the planned velocity crosses zero.
+        lead=4.*math.tanh((velocity+.07*acceleration)/16.)
+        if self.assist:
+            # Keep a rolling reference ahead of a stationary shaft. Fade
+            # the correction as soon as measured motion reaches demand.
+            deficit=abs(velocity)-max(0.,direction*self.shaft_rate)
+            blend=clamp((deficit-5.)/24.,0.,1.)
+            needed=direction*(position-path)+8.5
+            lead+=direction*blend*clamp(needed-direction*lead,0.,6.)
         offset=clamp(lead+.25*(compensated-round(path)),-self.lead_limit,self.lead_limit)
-        target=round(path+offset)
-        low,high=(goal,goal+3) if velocity>0 else (goal-3,goal)
-        return clamp(clamp(target,low,high),RIGHT,LEFT)
+        delta=abs(path-previous)
+        # Keep sending a moving reference as the shaft breaks loose.
+        # Removing the entire preload in one frame used to park the motor
+        # target for several packets while the planned path kept advancing.
+        advance=direction*(path+offset-self.command)
+        increment=clamp(advance,.75*delta,delta+min(.85,40.*dt))
+        command=clamp(self.command+direction*increment,goal-3,goal+3)
+        self.command=clamp(command,RIGHT,LEFT)
+        return round(self.command)
 
 
 class WalkingPan(PanFollow):
@@ -272,10 +305,11 @@ class WalkingPan(PanFollow):
 
     def _ramp(self,a,dt,desired,apply):
         # Recentering uses the base controller's tighter path rebase window.
-        self.servo_filter.lead_limit=2.5 if self.recentering else 5.
+        self.servo_filter.lead_limit=2.5 if self.recentering else 9.
         fresh=(not self.recentering and self.stamp is not None and
                self.last-self.stamp<=.30 and self.last-self.received<.19 and
                self.hit_count>=3 and hasattr(self,'world'))
+        self.servo_filter.assist=(fresh and self.invalid_stamp<=self.stamp and self.remaining>.8)
         if fresh:
             v=self.world_rate+.28*self.world_acceleration
             feed=math.copysign(max(0.,abs(v)-6.),v)
