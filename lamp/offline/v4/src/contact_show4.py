@@ -125,7 +125,7 @@ def tracking_gains(fd,record):
     # error can now overcome static friction after a direction change.
     stock=bytes((32,32,0))
     with temporary_setting(fd,record,1,21,stock,bytes((24,38)),'pan_position_pd'), \
-         temporary_setting(fd,record,4,21,stock,bytes((44,)),'pitch_position_p'):
+         temporary_setting(fd,record,4,21,stock,bytes((60,48,1)),'pitch_tracking_pid'):
         yield
 
 
@@ -254,6 +254,7 @@ class FromLook(Show):
         self.arrival_speeds=None
         self.neutral=self.a.goal[:]
         self.face_offset=0.
+        self.pitch_lead=0.
         self.face_speed=0.
         self.face_acceleration=0.
         self.subject_pitch_rate=0.
@@ -292,7 +293,7 @@ class FromLook(Show):
         rate={'lean':50,'listen':34,'wonder':40}.get(name,68)
         knots=[([*self.neutral[:3],pitch+dp,roll+side*dr],rate) for dp,dr in poses[name]]
         start=[*self.neutral[:3],*self.a.goal[3:]]
-        start[3]-=round(self.face_offset)
+        start[3]-=round(self.face_offset+self.pitch_lead)
         self.cue_path=Curve(start,knots,width=.60,local_blends=True)
         self.cue_name=name
         self.cue_started=t
@@ -303,7 +304,7 @@ class FromLook(Show):
 
     def cue_pose(self,t,pan):
         resting=[pan,*self.neutral[1:]]
-        resting[3]+=round(self.face_offset)
+        resting[3]+=round(self.face_offset+self.pitch_lead)
         if self.cue_path is None:
             resting[3]=self.a.goal[3]+max(-2,min(2,resting[3]-self.a.goal[3]))
             return resting
@@ -323,7 +324,7 @@ class FromLook(Show):
         when=min(self.cue_time+step,self.cue_path.duration)
         point,_=self.cue_path.evaluate(when)
         point=list(point)
-        point[3]+=self.face_offset
+        point[3]+=self.face_offset+self.pitch_lead
         pose=[round(x) for x in point]
         self.pending_cue=(when,pose[3:])
         for i in (3,4):
@@ -367,7 +368,7 @@ class FromLook(Show):
             age=t-self.face_stamp
             if not self.waiting_person and age<=.22 and t<self.timeout:
                 # Include shaft feedback without counteracting an intentional nod.
-                cue_pitch=self.a.goal[3]-(self.neutral[3]+self.face_offset)
+                cue_pitch=self.a.goal[3]-(self.neutral[3]+self.face_offset+self.pitch_lead)
                 shaft=self.a.pos[3]-cue_pitch
                 demand=self.subject_pitch_rate+1.5*(self.filtered_pitch+
                         self.subject_pitch_rate*min(.12,age+.04)-shaft)
@@ -379,6 +380,14 @@ class FromLook(Show):
             if accepted:
                 target=self.face_offset+self.face_speed*dt
                 self.face_offset=max(-145.,min(145.,target))
+                # The loaded wrist needs about 13 counts of reference travel
+                # to reverse. Advance the reference gently near zero speed.
+                if not self.waiting_person and age<=.22:
+                    predicted=self.face_speed+.12*self.face_acceleration
+                    lead=6.*math.tanh(predicted/12.)
+                    step=(lead-self.pitch_lead)*dt/(.10+dt)
+                    self.pitch_lead+=max(-25.*dt,min(25.*dt,step))
+                self.pitch_lead=max(-145.-self.face_offset,min(145.-self.face_offset,self.pitch_lead))
                 if self.face_offset!=target:
                     self.face_speed=self.face_acceleration=0.
         else:
@@ -420,18 +429,22 @@ class FromLook(Show):
               all(v>=5.1 and not moving for _,v,_,_,moving in samples) and
               all(not r[1] and not r[4] and not r[5] for r in self.a.feedback[1:]))
         # The driver has already recorded three independent short replies,
-        # spaced 25 ms apart with all five goals held. For an isolated roll
+        # spaced 25 ms apart with all five goals held. For an independently verified single wrist
         # sample, finish with three fresh full-bus scans at the normal rate.
         # A new dip during this hold returns to the extended review above.
         detail=getattr(self.a,'last_anomaly',None) or {}
         shorts=detail.get('short_frames',[])
-        clean_roll=(isolated and self.c.phase=='notice' and axis==5
-                    and detail.get('id')==5 and detail.get('samples')==samples
+        full=(detail.get('full_confirmation') or {}).get('payload') or []
+        verified_pitch=(axis==4 and len(full)==31 and full[0]==1 and full[25]==0
+                        and 51<=full[22]<=59 and word(full[2:4])==self.a.goal[3]
+                        and abs(word(full[27:29])-self.a.goal[3])<=12)
+        clean_wrist=(isolated and self.c.phase=='notice' and (axis==5 or verified_pitch)
+                    and detail.get('id')==axis and detail.get('samples')==samples
                     and not detail.get('first_pass') and len(shorts)==3
                     and all(v>=5.1 and not state for _,v,_,state,_ in samples))
-        if clean_roll:
+        if clean_wrist:
             self.confirm=3
-        self.scan_review_period=.010 if fast and not clean_roll else .020
+        self.scan_review_period=.010 if fast and not clean_wrist else .020
 
     def send(self,q,caps=CAPS):
         endpoint=True
@@ -481,6 +494,12 @@ class FromLook(Show):
                     trim=max(-16.,min(16.,.32*(abs(velocity)-along)))
                     speed=max(12,round(speed+blend*trim))
             caps[1]=min(caps[1],speed)
+        if (self.c.phase=='notice' and self.cue_path is None
+                and self.face_speed*(q[3]-self.a.goal[3])>0):
+            along=1 if self.face_speed>0 else -1
+            ahead=along*(q[3]-self.a.feedback[3][0])
+            caps=SceneSpeeds(caps)
+            caps[4]=min(caps[4],max(16,round(abs(self.face_speed)+8.+3.*(ahead-2))))
         return super().send(q,caps) and endpoint
 
     def waiting_pan(self,t):
@@ -1082,7 +1101,7 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 row['tracking_input']=bench.source if bench is not None else 'lamp_camera'
                 row['head_cue']=scene.show.cue_name
                 row['face_pitch']={'error_px':scene.show.face_error if t-scene.show.face_stamp<=.24 else None,
-                                   'offset_ticks':round(scene.show.face_offset,1)}
+                                   'offset_ticks':round(scene.show.face_offset,1),'lead_ticks':round(scene.show.pitch_lead,2)}
                 row['face_bearing']=scene.show.face_solution if 0<=t-scene.show.face_stamp<=.24 else None
                 record(row['phase'],row)
                 period=scene.show.scan_review_period if scene.show.confirm else .020

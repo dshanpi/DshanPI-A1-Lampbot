@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import inclusive_pauses, tracking_ripple
+from follow_metrics4 import inclusive_pauses, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -36,3 +36,15 @@ class TrackingRippleTest(unittest.TestCase):
             self.assertEqual(result[axis],dict(count=1,max_ms=320,total_s=.32))
         self.assertEqual(result['reviews'],[dict(axes=[],ms=320,next_goal_ms=320)])
         self.assertFalse(result['incomplete'])
+
+    def test_wrist_turn_includes_review_and_reports_unfinished_reversal(self):
+        # The first three counts of actual reverse travel span a voltage hold.
+        samples=[(0,'notice',100,99),(.1,'notice',120,116),(.2,'notice',117,118),
+                 (.3,'recheck',117,118),(.5,'notice',110,115),(.6,'notice',95,97),
+                 (.7,'notice',98,96),(.8,'gesture',100,102)]
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'trace.jsonl'
+            with path.open('w') as out:
+                for t,stage,q,pos in samples:
+                    out.write(json.dumps(dict(at=t,stage=stage,data=dict(goals=[q]*5,ticks=[pos]*5)))+'\n')
+            self.assertEqual(wrist_turns(path),dict(count=1,unresolved=1,median_ms=300,max_ms=300))

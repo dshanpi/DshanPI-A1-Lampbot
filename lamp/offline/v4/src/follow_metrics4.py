@@ -322,6 +322,39 @@ def iter_follow_rows(path):
                 yield row
 
 
+def wrist_turns(path):
+    """Time from a three-count command reversal to three counts of shaft travel."""
+    direction=0
+    origin=extreme=pending=None
+    delays=[]
+    missed=0
+    for row in iter_follow_rows(path):
+        t=row['at']
+        q=row['data']['goals'][3]
+        pos=row['data']['ticks'][3]
+        if origin is None:
+            origin=extreme=q
+        if not direction:
+            if abs(q-origin)>=12:
+                direction=1 if q>origin else -1
+                extreme=q
+            continue
+        if pending is not None:
+            stamp,start=pending
+            if direction*(pos-start)>=3:
+                delays.append(round(1000*(t-stamp)))
+                pending=None
+        if direction*(q-extreme)>0:
+            extreme=q
+        elif direction*(extreme-q)>=3:
+            missed+=pending is not None
+            pending=(t,pos) if abs(extreme-origin)>=12 else None
+            direction=-direction
+            origin,extreme=extreme,q
+    return dict(count=len(delays),unresolved=missed+int(pending is not None),
+                median_ms=round(median(delays)) if delays else None,max_ms=max(delays,default=None))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('logs', nargs='+', type=Path)
@@ -333,3 +366,4 @@ if __name__ == '__main__':
             print('wrist',json.dumps(wrist_motion(log)))
             print('ripple',json.dumps(tracking_ripple(log)))
             print('inclusive',json.dumps(inclusive_pauses(log)))
+            print('wrist_turns',json.dumps(wrist_turns(log)))

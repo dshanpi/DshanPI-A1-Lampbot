@@ -259,7 +259,7 @@ class ContactSceneTest(unittest.TestCase):
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with self.assertRaisesRegex(RuntimeError,'cancel'):
                 with tracking_gains(None,lambda *_:None):
-                    self.assertEqual(settings,{1:[24,38,0],4:[44,32,0]})
+                    self.assertEqual(settings,{1:[24,38,0],4:[60,48,1]})
                     raise RuntimeError('cancel')
             self.assertEqual(settings,{1:[32,32,0],4:[32,32,0]})
             settings[4][1]=41
@@ -580,6 +580,23 @@ class ContactSceneTest(unittest.TestCase):
         show.recheck(.39,5,4.8,replies)
         self.assertEqual(show.confirm,12)
         self.assertEqual(a.goal,held)
+
+    def test_pitch_short_review_needs_independent_full_target_readback(self):
+        for mismatch,expected in ((0,3),(1,12)):
+            a=Arm()
+            a.goal=HIGH[:]
+            a.update()
+            c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+            show=FromLook(c,0.,'greet',60)
+            c.phase='notice'
+            full=bytearray(31)
+            full[0],full[22]=1,52
+            full[2:4]=(a.goal[3]+mismatch).to_bytes(2,'little')
+            full[27:29]=a.goal[3].to_bytes(2,'little')
+            replies=[[ms,5.2,24,0,0] for ms in (32,59,86)]
+            a.last_anomaly={'id':4,'samples':replies,'short_frames':replies,'full_confirmation':{'payload':full}}
+            show.recheck(.10,4,4.8,replies)
+            self.assertEqual(show.confirm,expected)
 
     def test_camera_branch_after_measured_look(self):
         for person in (False,True):
