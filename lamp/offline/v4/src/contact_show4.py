@@ -85,37 +85,48 @@ def pan_acceleration(fd,cancelled,record):
 
 
 @contextmanager
-def pan_start_force(fd,record):
-    """Temporarily compensate base breakaway on the calibrated STS3215."""
-    axis, reg = 1, 24
-    original = read(fd,axis,reg,2)
-    locked = read(fd,axis,55,1)
-    model = read(fd,axis,3,2)
-    if model != bytes((9,3)) or original != bytes((16,0)) or locked != bytes((1,)):
-        record('pan_start_force_skipped',dict(model=model.hex() if model else None,
+def temporary_setting(fd,record,axis,reg,stock,update,event):
+    """Change the selected register bytes, with model, lock and full setting readback."""
+    original=read(fd,axis,reg,len(stock))
+    locked=read(fd,axis,55,1)
+    model=read(fd,axis,3,2)
+    if model!=bytes((9,3)) or original!=stock or locked!=bytes((1,)):
+        record(event+'_skipped',dict(axis=axis,model=model.hex() if model else None,
                original=original.hex() if original else None))
         yield
         return
     try:
-        request(fd,axis,3,[reg,40])
-        actual = read(fd,axis,reg,2)
-        guard(actual in (original,bytes((40,0))), 'unexpected base starting-force readback')
-        record('pan_start_force',dict(prior=original[0],current=word(actual),lock=1))
+        request(fd,axis,3,[reg,*update])
+        actual=read(fd,axis,reg,len(stock))
+        guard(actual in (original,update+stock[len(update):]),event+' readback')
+        record(event,dict(axis=axis,prior=original[0],current=actual[0],setting=actual.hex(),lock=1))
         yield
     finally:
-        # Restore even if the first read after writing failed. A transient
-        # serial error must not prevent the attempt to restore the profile.
         for attempt in range(3):
             try:
-                request(fd,axis,3,[reg,original[0]])
-                if read(fd,axis,reg,2)==original and read(fd,axis,55,1)==locked:
+                request(fd,axis,3,[reg,*original[:len(update)]])
+                if read(fd,axis,reg,len(stock))==original and read(fd,axis,55,1)==locked:
                     break
             except OSError:
                 if attempt==2:
                     raise
         else:
-            raise RuntimeError('base starting-force restore')
-        record('pan_start_force_restored',dict(current=original[0],lock=1))
+            raise RuntimeError(event+' restore')
+        record(event+'_restored',dict(axis=axis,current=original[0],lock=1))
+
+
+def pan_start_force(fd,record):
+    return temporary_setting(fd,record,1,24,bytes((16,0)),bytes((56,)),'pan_start_force')
+
+
+@contextmanager
+def tracking_gains(fd,record):
+    # Position P, D and I occupy registers 21..23. A smaller position
+    # error can now overcome static friction after a direction change.
+    stock=bytes((32,32,0))
+    with temporary_setting(fd,record,1,21,stock,bytes((24,38)),'pan_position_pd'), \
+         temporary_setting(fd,record,4,21,stock,bytes((44,)),'pitch_position_p'):
+        yield
 
 
 RAD_PER_TICK=math.tau/4096.
@@ -1048,7 +1059,7 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 break
             guard(time.monotonic()<deadline,'camera startup: '+str(load('state.json').get('camera_fault')))
             time.sleep(.09)
-        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record):
+        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record), tracking_gains(fd,record):
             arm=WitnessArm(fd,h,cancelled)
             arm.retain_sensor_scan=True
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))

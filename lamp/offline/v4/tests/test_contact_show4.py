@@ -226,10 +226,10 @@ class ContactSceneTest(unittest.TestCase):
             with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
                 with self.assertRaisesRegex(RuntimeError,'interrupt'):
                     with pan_start_force(None,lambda *_:None):
-                        self.assertEqual(memory[24],40 if eligible and writable else initial)
+                        self.assertEqual(memory[24],56 if eligible and writable else initial)
                         raise RuntimeError('interrupt')
             self.assertEqual(memory[24],initial)
-            self.assertEqual(writes,[40,initial] if eligible else [])
+            self.assertEqual(writes,[56,initial] if eligible else [])
 
     def test_base_start_force_retries_restore_after_a_serial_read_error(self):
         from contact_show4 import pan_start_force
@@ -244,9 +244,27 @@ class ContactSceneTest(unittest.TestCase):
             memory[data[0]]=writes[-1]
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with pan_start_force(None,lambda *_:None):
-                self.assertEqual(memory[24],40)
+                self.assertEqual(memory[24],56)
         self.assertEqual(writes[-2:],[16,16])
         self.assertEqual(memory[24],16)
+
+    def test_tracking_gains_restore_both_axes_on_interruption(self):
+        from contact_show4 import tracking_gains
+        settings={1:[32,32,0],4:[32,32,0]}
+        def read_reg(fd,axis,reg,size):
+            return {3:bytes((9,3)),21:bytes(settings[axis]),55:bytes((1,))}[reg]
+        def write_reg(fd,axis,op,data):
+            self.assertEqual((op,data[0]),(3,21))
+            settings[axis][:len(data)-1]=data[1:]
+        with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
+            with self.assertRaisesRegex(RuntimeError,'cancel'):
+                with tracking_gains(None,lambda *_:None):
+                    self.assertEqual(settings,{1:[24,38,0],4:[44,32,0]})
+                    raise RuntimeError('cancel')
+            self.assertEqual(settings,{1:[32,32,0],4:[32,32,0]})
+            settings[4][1]=41
+            with tracking_gains(None,lambda *_:None):
+                self.assertEqual(settings[4],[32,41,0])
 
     def test_loaded_rise_restores_elbow_interpolation_on_abort(self):
         from contact_show4 import motion_acceleration
