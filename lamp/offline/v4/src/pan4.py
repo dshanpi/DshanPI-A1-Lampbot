@@ -1,7 +1,7 @@
 """V4 horizontal tracking. Produces one bounded goal, never touches the bus."""
 import math
 
-from center_follow import CenterFollow, LEFT, RIGHT, MAX_A, MAX_J, MAX_V, s_curve
+from center_follow import CenterFollow, GAIN, LEFT, RIGHT, MAX_A, MAX_J, MAX_V, s_curve
 from lamp_arm import clamp
 from pan_damping import PanCompliance
 
@@ -81,16 +81,19 @@ class TravelPan(PanCompliance):
         return clamp(q,RIGHT,LEFT)
 
 
-def edge_speed(distance):
+def edge_speed(distance,vmax=MAX_V,amax=MAX_A,jmax=MAX_J):
     """Reserve travel for jerk, request filtering and integer position feedback."""
     # Solve d = v * delay + v**2 / (2 * MAX_A). The linear taper near
     # the end keeps the rounding and compliance correction out of the stop.
     d = max(0., distance - 2.)
-    reserve = MAX_A * (MAX_A / MAX_J + .18)
-    return min(MAX_V, 1.45 * d, math.sqrt(reserve**2 + 2 * MAX_A * d) - reserve)
+    reserve = amax * (amax / jmax + .18)
+    return min(vmax, 1.45 * d, math.sqrt(reserve**2 + 2 * amax * d) - reserve)
 
 
 class PanFollow(CenterFollow):
+    max_acceleration=MAX_A
+    max_jerk=MAX_J
+
     def reset(self):
         super().reset()
         self.servo_filter=TravelPan()
@@ -137,7 +140,7 @@ class PanFollow(CenterFollow):
         if bounded != v and dt > 0:
             # Re-enter the ordinary S ramp without an acceleration spike or
             # unwanted reversal when the target reappears late in the stop.
-            limit = min(MAX_A, math.sqrt(2. * MAX_J * abs(bounded)))
+            limit = min(self.max_acceleration, math.sqrt(2. * self.max_jerk * abs(bounded)))
             acc = clamp((bounded - self.velocity) / dt, -limit, limit)
         return bounded, acc
 
@@ -147,18 +150,19 @@ class PanFollow(CenterFollow):
         pos, goal = a.pos[0], a.goal[0]
         lag = abs(pos - goal)
         internal = abs(a.feedback[0][0] - goal) if getattr(a, 'feedback', None) else 0
-        allowed = MAX_V * clamp(min((22 - lag) / 6., (13 - internal) / 4.), 0., 1.)
+        allowed = self.max_speed * clamp(min((22 - lag) / 6., (13 - internal) / 4.), 0., 1.)
         # Let the normal jerk-limited ramp settle before switching to a
         # gesture or return path. Continue to consume observations meanwhile.
-        end = .8 * MAX_A * max(0., self.remaining - .36)
+        end = .8 * self.max_acceleration * max(0., self.remaining - .36)
         cap = min(allowed, end)
-        lo = -min(cap, edge_speed(goal - RIGHT))
-        hi = min(cap, edge_speed(LEFT - goal))
+        limits=(self.max_speed,self.max_acceleration,self.max_jerk)
+        lo = -min(cap, edge_speed(goal - RIGHT,*limits))
+        hi = min(cap, edge_speed(LEFT - goal,*limits))
         age=self.last-self.stamp
         gap=self.invalid_stamp>self.stamp or self.last-self.received>=.11
         lost=(age>=.21 or self.last-self.received>=.17 or
               (gap and (abs(self.velocity)>=30. or self.loss is not None)))
-        self.brake = ('loss' if lost else 'gap' if gap else 'timeout' if end < MAX_V else
+        self.brake = ('loss' if lost else 'gap' if gap else 'timeout' if end < self.max_speed else
                       'edge' if desired < lo or desired > hi else '')
         if not lost:
             self.loss = None
@@ -174,7 +178,7 @@ class PanFollow(CenterFollow):
             tau = .045 + .105*slow
             self.request += (1. - math.exp(-dt / tau)) * (desired - self.request)
         self.request = clamp(self.request, lo, hi)
-        v, acc = s_curve(self.velocity, self.acceleration, self.request, dt)
+        v, acc = s_curve(self.velocity, self.acceleration, self.request, dt,*limits)
         if lost:
             v, acc = self._brake_loss(dt, v, acc)
         elif gap:
@@ -204,3 +208,17 @@ class PanFollow(CenterFollow):
 
     def report(self):
         return dict(super().report(), control='PD-S4', brake=self.brake)
+
+class WalkingPan(PanFollow):
+    """Tuned for the powered demo's 50 Hz loop and two-count pan writes."""
+    max_speed=96.
+    max_acceleration=150.
+    max_jerk=820.
+
+    def _ramp(self,a,dt,desired,apply):
+        # Drift is target motion with our own camera rotation removed.
+        # A quiet central target keeps the ordinary fine correction.
+        if apply and self.hit_count>=3:
+            drift=math.copysign(max(0.,abs(self.drift)-12.),self.drift)
+            desired-=.60*drift/GAIN
+        return super()._ramp(a,dt,desired,apply)

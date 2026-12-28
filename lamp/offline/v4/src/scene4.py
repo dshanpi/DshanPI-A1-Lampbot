@@ -5,7 +5,7 @@ from trajectory4 import (DESK,LOOK,FOLD,FOLDED,LEFT,RIGHT,HIGH,READ,CAPS,PROFILE
                          Curve,rise,fold,expression,ramp,diff)
 from lamp_arm import within,guard,clamp,WRIST5_LOW_ALARM_RAW
 from trajectory4 import GAZE,GAZE_FEEDBACK,from_raised_wrist,desk_to_look
-from pan4 import PanFollow, MAX_A, MAX_V
+from pan4 import PanFollow
 from scenes import error
 from recovery import Recovery
 from elbow_progress import ElbowProgress
@@ -269,9 +269,12 @@ class Show:
         self.c.arrived=t
         self.path=None
         self.arrival=None
+    def scene_curve(self,name,points):
+        return Curve(self.a.goal,points,.64 if name=='gesture' else .84)
+
     def plan(self,name,points,t):
         self.phase(name,t)
-        self.path=Curve(self.a.goal,points,.64 if name=='gesture' else .84)
+        self.path=self.scene_curve(name,points)
         self.wrist_nods=None
         if name=='gesture' and self.style=='greet':
             self.wrist_nods=WristNods(self.path,self.a.pos[3])
@@ -400,8 +403,8 @@ class Show:
             _,prev_vel=self.path.evaluate(max(0.,self.elapsed-dt*self.scale))
             self.follow.last=t-dt
             self.follow.previous_pos=self.follow.pan_at(t-dt)
-            self.follow.velocity=self.follow.request=clamp(vel[0]*self.scale,-MAX_V,MAX_V)
-            self.follow.acceleration=clamp((vel[0]-prev_vel[0])*self.scale/dt,-MAX_A,MAX_A)
+            self.follow.velocity=self.follow.request=clamp(vel[0]*self.scale,-self.follow.max_speed,self.follow.max_speed)
+            self.follow.acceleration=clamp((vel[0]-prev_vel[0])*self.scale/dt,-self.follow.max_acceleration,self.follow.max_acceleration)
             self.follow.fraction=pos[0]-self.a.goal[0]
             self.follow.servo_filter.path=pos[0]
         self.phase('notice',t)
@@ -410,6 +413,15 @@ class Show:
         self.c.detected=True
         self.c.best_error=self.c.first_error=abs(last[-1][2])
         return True
+    def waking_done(self,t):
+        return t-self.c.wake_at>=4.2
+
+    def notice_done(self):
+        return abs(self.follow.velocity)<1.
+
+    def notice_pose(self,t,pan):
+        return [pan,*self.a.goal[1:]]
+
     def returning(self,t):
         a=self.a
         if abs(a.goal[0]-DESK[0])>155:
@@ -555,7 +567,7 @@ class Show:
         if c.phase=='look_hold':
             guard(diff(a.pos,LOOK)<=22,'look arrival drift')
             if t-c.arrived>=1.2:self.returning(t)
-        elif c.phase=='waking' and t-c.wake_at>=4.2:
+        elif c.phase=='waking' and self.waking_done(t):
             self.phase('look',t)
         elif c.phase=='look' and t-c.arrived>=.40:
             c.search_at=t
@@ -574,11 +586,12 @@ class Show:
             q=old if self.waiting_person else self.follow.drive(a,t,remaining=self.timeout-t)
             if hasattr(c,'tracker'):
                 c.tracker.err=self.follow.err if t-self.last_seen<.28 else None
-            if q!=old and self.send([q,*a.goal[1:]]):
+            pose=self.notice_pose(t,q)
+            if pose!=a.goal and self.send(pose) and a.goal[0]!=old:
                 self.follow.travel+=abs(a.goal[0]-old)
                 c.pan_steps+=1;c.last_pan=t
             if self.follow.raw is not None:c.best_error=min(c.best_error,abs(self.follow.raw))
-            if t>=self.timeout and abs(self.follow.velocity)<1.:
+            if t>=self.timeout and self.notice_done():
                 person_present=not self.waiting_person and t-self.last_seen<.28 and len(self.seen)>=3
                 c.show_outcome='followed' if person_present else 'lost_person'
                 if person_present and abs(self.seen[-1][2])<65:

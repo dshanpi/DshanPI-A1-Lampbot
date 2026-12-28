@@ -254,6 +254,47 @@ class ContactSceneTest(unittest.TestCase):
                     previous[axis-1]=target
             self.assertEqual(previous,finish)
 
+    def test_walking_person_and_head_gestures_share_one_pan_command(self):
+        from follow_bench4 import WalkingTarget
+        arm=Arm()
+        arm.goal=HIGH[:]
+        arm.pan_acc=20
+        arm.update()
+        c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,
+                          pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        target=WalkingTarget()
+        poses={}
+        waiting=[]
+        speed=[]
+        for tick in range(5000):
+            t=tick*.02
+            arm.update()
+            frame=target.frame(t,arm.pos[0]) if c.phase in ('look','scan','notice') else {}
+            show.tick(t,frame)
+            if show.cue_name:
+                poses.setdefault(show.cue_name,[]).append(arm.goal[:])
+            if c.phase=='notice':
+                speed.append(show.follow.velocity)
+                if show.waiting_person:
+                    waiting.append(arm.goal[0])
+            if show.finished:
+                break
+        self.assertEqual(c.phase,'desk_handoff')
+        self.assertEqual(c.show_outcome,'followed')
+        self.assertEqual(arm.goal,HIGH)
+        self.assertEqual(set(poses),{'stretch','hello','recognize'})
+        for cue,rows in poses.items():
+            self.assertTrue(all(row[1:3]==HIGH[1:3] for row in rows))
+            self.assertGreater(max(row[3] for row in rows)-min(row[3] for row in rows),10)
+            if cue!='stretch':
+                self.assertGreater(max(row[0] for row in rows)-min(row[0] for row in rows),4)
+        self.assertGreater(len(waiting),20)
+        self.assertEqual(max(waiting),min(waiting))
+        self.assertEqual(show.pan_resumes,1)
+        self.assertGreater(max(speed),84)
+        self.assertLess(min(speed),-84)
+
     def test_camera_branch_after_measured_look(self):
         for person in (False,True):
             with self.subTest(person=person):

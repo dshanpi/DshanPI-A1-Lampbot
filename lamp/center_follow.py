@@ -15,20 +15,21 @@ GAIN=1.28
 KP,KD=1.28,.30
 MAX_V,MAX_A,MAX_J=68.,112.,650.
 
-def s_curve(v,a,want,dt):
+def s_curve(v,a,want,dt,vmax=MAX_V,amax=MAX_A,jmax=MAX_J):
     # Online jerk-limited velocity ramp. Leave enough speed difference to
     # taper acceleration back to zero even if the target changes every frame.
     if dt<=0:return v,a
-    gap=clamp(want,-MAX_V,MAX_V)-v
-    dj=MAX_J*dt
-    braking=math.sqrt(2*MAX_J*abs(gap)+dj*dj)-dj
-    limit=min(MAX_A,braking)
+    gap=clamp(want,-vmax,vmax)-v
+    dj=jmax*dt
+    braking=math.sqrt(2*jmax*abs(gap)+dj*dj)-dj
+    limit=min(amax,braking)
     next_a=a+clamp(clamp(9.*gap,-limit,limit)-a,-dj,dj)
     next_v=v+.5*(a+next_a)*dt
-    return clamp(next_v,-MAX_V,MAX_V),next_a
+    return clamp(next_v,-vmax,vmax),next_a
 
 
 class CenterFollow:
+    max_speed=MAX_V
     def __init__(self):
         self.history=deque(maxlen=48)
         self.reset()
@@ -142,7 +143,7 @@ class CenterFollow:
             self.d_term=clamp(-KD*self.error_rate,-17.,17.)
             self.locked=abs(projected)<(11 if self.locked else 5)
             if not self.locked:
-                desired=clamp(self.p_term+self.d_term,-MAX_V,MAX_V)
+                desired=clamp(self.p_term+self.d_term,-self.max_speed,self.max_speed)
         else:
             self.error_rate=0.
         self.previous_pos=pos

@@ -16,9 +16,9 @@ from contact_rise4 import (clearance, raised_arc, to_look, central_arc, support_
 
 PLANNERS = {2:clearance, 3:raised_arc, 4:to_look, 5:central_arc, 6:support_transfer,
             8:supported_pickup, 9:shoulder_led_lift, 10:pitch_rebalance, 11:balanced_lift}
-LOADED = {4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20,21}
+LOADED = {4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22}
 FLAGS = ('--launch', '--continue-lift', '--coordinated', '--raised-arc', '--to-look',
-         '--central-arc', '--support-transfer', '--relieve', '--supported-pickup', '--shoulder-led', '--pitch-rebalance', '--balanced-lift', '--show-from-look', '--resume-show', '--finish-desk', '--desk-demo','--pan-smooth-check','--pitch-smooth-check','--reverse-crawl-check','--to-fold','--wake-check','--fold-rise')
+         '--central-arc', '--support-transfer', '--relieve', '--supported-pickup', '--shoulder-led', '--pitch-rebalance', '--balanced-lift', '--show-from-look', '--resume-show', '--finish-desk', '--desk-demo','--pan-smooth-check','--pitch-smooth-check','--reverse-crawl-check','--to-fold','--wake-check','--fold-rise','--follow-check')
 
 
 def departure(start):
@@ -81,9 +81,14 @@ def run(fd, previous, record, resume):
         if resume==17:pitch_comparison(fd,capture,cancelled,record)
         else:pan_comparison(fd,capture,cancelled,record,reverse=resume==18)
         return
-    if resume==15:
+    if resume in (15,22):
         from contact_show4 import daily
-        daily(fd,previous,capture,cancelled,record)
+        bench=None
+        if resume==22:
+            from follow_bench4 import WalkingTarget
+            bench=WalkingTarget()
+            record('generated_follow_check',dict(source='generated_bench'))
+        daily(fd,previous,capture,cancelled,record,bench)
         return
     if resume==14:
         from contact_show4 import held_scan_return,recenter_held_scan,return_with_support,steady_light
@@ -216,7 +221,7 @@ def launch(resume):
         elif resume in (16,17,18):
             from contact_show4 import at_desk
             at_desk(h,0 if resume==17 else 75)
-        elif resume==15:
+        elif resume in (15,22):
             from contact_show4 import daily_start
             daily_start(h)
         elif resume==14:

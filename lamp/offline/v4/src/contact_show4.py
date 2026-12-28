@@ -7,7 +7,7 @@ from lamp_arm import Arm, guard, load, pack, store
 from light_program import select
 from powerwatch4 import IDS, sample
 from pan_damping import PanCompliance
-from pan4 import TravelPan, reverse_crawl_blend
+from pan4 import TravelPan, WalkingPan, reverse_crawl_blend
 from scene4 import Show
 from servo import SceneSpeeds, read, request, sync_positions, word
 from start4 import dispatch
@@ -89,10 +89,66 @@ class FromLook(Show):
         self.elapsed=0.
         self.deadline=t
         self.arrival_speeds=None
+        self.neutral=self.a.goal[:]
+        self.follow=WalkingPan()
+        self.cue_lock=-1
+        self.missing_since=None
+        self.start_cue('stretch',t)
         self.scan_damping=TravelPan()
         self.scan_review_period=.020
         self.phase('waking',t)
         self.c.wake_at=t
+
+    def start_cue(self,name,t):
+        poses={
+            'stretch': [(-34,12),(-15,22),(0,0)],
+            'hello': [(42,0),(0,0)],
+            'recognize': [(-12,-26),(7,-12),(0,0)],
+        }
+        pitch,roll=self.neutral[3:]
+        knots=[([*self.neutral[:3],pitch+dp,roll+dr],68) for dp,dr in poses[name]]
+        self.cue_path=Curve(self.neutral,knots,width=.60,local_blends=True)
+        self.cue_name=name
+        self.cue_started=t
+        self.cue_time=0.
+        self.cue_last=t
+        self.events.append((round(t-self.t0,3),name))
+
+    def cue_pose(self,t,pan):
+        if self.cue_path is None:
+            return [pan,*self.neutral[1:]]
+        dt=t-self.cue_last
+        self.cue_last=t
+        if 0<=dt<=.080:
+            self.cue_time+=min(.026,dt)
+        pose=self.cue_path.sample(self.cue_time)
+        # Bus review can withhold a packet. Resume from the accepted command.
+        for i in (3,4):
+            pose[i]=self.a.goal[i]+max(-2,min(2,pose[i]-self.a.goal[i]))
+        if self.cue_time>=self.cue_path.duration and self.a.goal[3:]==self.neutral[3:]:
+            self.cue_path=None
+            self.cue_name=None
+        return [pan,*pose[1:]]
+
+    def waking_done(self,t):
+        pose=self.cue_pose(t,self.a.goal[0])
+        if pose!=self.a.goal:
+            self.send(pose)
+        return self.cue_path is None and super().waking_done(t)
+
+    def notice_pose(self,t,pan):
+        if self.waiting_person:
+            if self.missing_since is None:
+                self.missing_since=self.last_seen
+        elif self.cue_lock!=self.pan_resumes and self.cue_path is None:
+            if self.timeout-t>4.:
+                if self.pan_resumes==0:
+                    self.start_cue('hello',t)
+                elif self.missing_since is not None and t-self.missing_since>=.8 and t-self.cue_started>=8.:
+                    self.start_cue('recognize',t)
+            self.cue_lock=self.pan_resumes
+            self.missing_since=None
+        return self.cue_pose(t,pan)
 
     def recheck(self,t,axis,volts,samples):
         isolated=not self.confirm
@@ -131,9 +187,19 @@ class FromLook(Show):
             caps[1]=min(caps[1],pan_speed_word(velocity,self.a.goal[0],self.a.feedback[0][0],q[0]))
         return super().send(q,caps) and endpoint
 
+    def notice_done(self):
+        return self.cue_path is None and super().notice_done()
+
+    def scene_curve(self,name,points):
+        if name in ('scan','front'):
+            rate=84 if name=='scan' else 94
+            return Curve(self.a.goal,[(pose,rate) for pose,_ in points],.80,
+                         limits=(96.,55.,44.,78.,32.),local_blends=True)
+        return super().scene_curve(name,points)
+
     def returning(self,t):
-        if abs(self.a.goal[0]-LOOK[0])>20:
-            self.plan('front',[([LOOK[0],*self.a.goal[1:]],48)],t)
+        if self.a.goal!=HIGH:
+            self.plan('front',[(HIGH,94)],t)
         else:
             self.phase('desk_handoff',t)
             self.finished=True
@@ -213,7 +279,7 @@ def folded_look_curve():
     return Curve(FOLD,points,limits=(68.,102.,170.,120.,32.),local_blends=True)
 
 
-def forearm_check(fd,capture,cancelled,record):
+def lift_from_fold(fd,capture,cancelled,record):
     from contact_rise4 import coordinated,unload_excess
     h=capture('forearm_entry')
     at_fold(h)
@@ -229,6 +295,11 @@ def forearm_check(fd,capture,cancelled,record):
     h=capture('look_arrival')
     look_entry(h)
     record('look_verified',h)
+    return h
+
+
+def forearm_check(fd,capture,cancelled,record):
+    h=lift_from_fold(fd,capture,cancelled,record)
     # Leave the taught pose visible before starting the return stroke.
     deadline=time.monotonic()+1.2
     while time.monotonic()<deadline:
@@ -335,6 +406,9 @@ def pan_comparison(fd,capture,cancelled,record,reverse=False):
 
 
 def daily_start(h):
+    if h['raw_goals']==FOLD:
+        at_fold(h)
+        return
     if h['raw_goals']==READ:
         at_desk(h)
         return
@@ -373,9 +447,12 @@ def lift_from_desk(fd,capture,cancelled,record):
     coordinated(fd,h,capture,cancelled,record,Curve(h['raw_goals'],points),full=True,rolling=True)
 
 
-def daily(fd,previous,capture,cancelled,record):
-    lift_from_desk(fd,capture,cancelled,record)
-    perform(fd,previous,capture,cancelled,record)
+def daily(fd,previous,capture,cancelled,record,bench=None):
+    if capture('demo_entry')['raw_goals']==FOLD:
+        lift_from_fold(fd,capture,cancelled,record)
+    else:
+        lift_from_desk(fd,capture,cancelled,record)
+    perform(fd,previous,capture,cancelled,record,bench)
 
 
 def pitch_comparison(fd,capture,cancelled,record):
@@ -561,7 +638,7 @@ def ready_at_look(h):
           'prepared look hold changed')
 
 
-def perform(fd,previous,capture,cancelled,record):
+def perform(fd,previous,capture,cancelled,record,bench=None):
     h=capture('look_entry')
     look_entry(h)
     q=h['raw_goals'][:]
@@ -602,10 +679,10 @@ def perform(fd,previous,capture,cancelled,record):
     h=capture('look_handoff')
     guard(diff(h['ticks'],LOOK)<=22 and h['raw_goals']==q and h['actual_caps']==[1000]*5,
           'look changed during handoff')
-    run_scene(fd,h,previous,capture,cancelled,record)
+    run_scene(fd,h,previous,capture,cancelled,record,bench)
 
 
-def run_scene(fd,h,previous,capture,cancelled,record):
+def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
     claim=dict(seq=previous['seq'],session=previous['session'])
     def current():
         cancelled()
@@ -622,6 +699,8 @@ def run_scene(fd,h,previous,capture,cancelled,record):
             return {}
         frame=load('target.json')
         guard(0<=time.monotonic()-frame.get('stamp',-1)<.45,'missing live lamp camera')
+        if bench is not None:
+            return bench.frame(time.monotonic(),scene.c.a.pos[0])
         return frame
     with dispatch():
         cancelled()
@@ -650,6 +729,8 @@ def run_scene(fd,h,previous,capture,cancelled,record):
                 t=time.monotonic()
                 scene.tick(current,target)
                 row=scene.report(time.monotonic())
+                row['tracking_input']='generated_bench' if bench is not None else 'lamp_camera'
+                row['head_cue']=scene.show.cue_name
                 record(row['phase'],row)
                 period=scene.show.scan_review_period if scene.show.confirm else .020
                 time.sleep(max(.001,t+period-time.monotonic()))

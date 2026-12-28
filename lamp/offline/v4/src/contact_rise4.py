@@ -344,13 +344,14 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
                 offset*=1.-blend
             changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset,
                                           fold_rise=loaded_clock,desk_stroke=desk_stroke)
-            if loaded_clock and 3 in changes and changes[3]<q[2]:
+            if (loaded_clock or desk_stroke) and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
                 # encoder. Shoulder and wrist can still reach the next support.
                 shaft=p[2]
-                if changes[3]<shaft-55 and elbow_speed<-45. and h['load'][2]<400:
+                gap_limit=55 if loaded_clock else 52
+                if loaded_clock and changes[3]<shaft-gap_limit and elbow_speed<-45. and h['load'][2]<400:
                     shaft=latest_descending_elbow(fd,shaft)
-                changes[3]=min(q[2],max(changes[3],shaft-55))
+                changes[3]=min(q[2],max(changes[3],shaft-gap_limit))
                 if changes[3]==q[2]:
                     del changes[3],speeds[3]
             if changes:
