@@ -203,6 +203,8 @@ class WristNods:
         return self.count
 
 class Show:
+    reacquire_after=PAN_HOLD_DELAY
+    look_dwell=.40
     completed=0
     short_reach=False
     def accepts_extra_start(self,a):
@@ -238,7 +240,7 @@ class Show:
         # Budget each planned path once, including an optional fold, a late
         # acquisition, and the full return from either taught pan boundary.
         # Keep a separate deadline on each path to catch a stuck segment.
-        self.limit=t+4.2+.4+seconds+4.
+        self.limit=t+4.2+self.look_dwell+seconds+4.
         c.greet_at=c.search_at=c.first_track=None
         c.last_pan=-10.
         c.detected=c.greeted=False
@@ -379,8 +381,11 @@ class Show:
         guard(not self.blocked and not self.confirm and within(q) and diff(q,a.goal)<=3,'step')
         if q!=a.goal:a.step(q,3,caps)
         return q==a.goal
+    def measurement(self,t,d):
+        return error(d,t,True)
+
     def observe(self,t,d):
-        pair=error(d,t,True)
+        pair=self.measurement(t,d)
         self.seen=[r for r in self.seen if t-r[0]<.40]
         if self.waiting_person and not pair and self.seen and self.last_seen<d.get('stamp',0)<=t:
             self.seen.clear()
@@ -415,6 +420,9 @@ class Show:
         return True
     def waking_done(self,t):
         return t-self.c.wake_at>=4.2
+
+    def waiting_pan(self,t):
+        return self.a.goal[0]
 
     def notice_done(self):
         return abs(self.follow.velocity)<1.
@@ -555,7 +563,7 @@ class Show:
         cruise_path=self.path if c.phase in ('rise','fold','to_read','to_look') else None
         ceiling=self.recovery_ceiling(t,cruise_path)
         self.follow.record(t,a.pos[0])
-        if c.phase=='notice' and not self.waiting_person and t-self.last_seen>=PAN_HOLD_DELAY:
+        if c.phase=='notice' and not self.waiting_person and t-self.last_seen>=self.reacquire_after:
             self.waiting_person=True
             self.follow.stop_motion()
             self.seen.clear()
@@ -569,7 +577,7 @@ class Show:
             if t-c.arrived>=1.2:self.returning(t)
         elif c.phase=='waking' and self.waking_done(t):
             self.phase('look',t)
-        elif c.phase=='look' and t-c.arrived>=.40:
+        elif c.phase=='look' and t-c.arrived>=self.look_dwell:
             c.search_at=t
             self.plan('scan',[([x,*a.goal[1:]],64) for x in (LEFT,RIGHT,LOOK[0])],t)
         elif c.phase=='notice':
@@ -581,9 +589,13 @@ class Show:
                 for stamp,key,offset in self.seen[-3:]:
                     self.follow.see(t,stamp,(key,offset))
             if not self.waiting_person and t<self.timeout:
-                self.follow.see(t,d.get('stamp',0),error(d,t,True))
+                self.follow.see(t,d.get('stamp',0),self.measurement(t,d))
             old=a.goal[0]
-            q=old if self.waiting_person else self.follow.drive(a,t,remaining=self.timeout-t)
+            if self.waiting_person:
+                q=self.waiting_pan(t)
+            else:
+                self.follow.recentering=False
+                q=self.follow.drive(a,t,remaining=self.timeout-t)
             if hasattr(c,'tracker'):
                 c.tracker.err=self.follow.err if t-self.last_seen<.28 else None
             pose=self.notice_pose(t,q)

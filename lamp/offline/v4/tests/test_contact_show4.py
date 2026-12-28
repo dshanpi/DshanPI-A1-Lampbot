@@ -254,6 +254,89 @@ class ContactSceneTest(unittest.TestCase):
                     previous[axis-1]=target
             self.assertEqual(previous,finish)
 
+    def test_short_occlusions_hold_the_pan_without_restarting_the_greeting(self):
+        arm=Arm()
+        arm.goal=HIGH[:]
+        arm.update()
+        c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,
+                          pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',12)
+        first=None
+        held=[]
+        for i in range(2600):
+            t=i*.02
+            arm.update()
+            elapsed=0. if first is None else t-first
+            occluded=any(a<=elapsed<b for a,b in ((2.,2.66),(5.,5.78),(8.,8.56)))
+            frame=dict(valid=False,stamp=t) if occluded else image(t,arm.pos[0],HIGH[0]+25)
+            show.tick(t,frame)
+            if c.phase=='notice' and first is None:
+                first=t
+            if 5.5<elapsed<5.76:
+                held.append(arm.goal[0])
+            if show.finished:
+                break
+        self.assertTrue(show.finished)
+        self.assertTrue(held)
+        self.assertEqual(min(held),max(held))
+        self.assertEqual(show.pan_resumes,0)
+        self.assertFalse(show.welcomed_back)
+
+    def test_extended_absence_eases_inward_and_only_welcomes_once(self):
+        arm=Arm()
+        arm.goal=HIGH[:]
+        arm.pan_acc=20
+        arm.update()
+        c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,
+                          pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        arm.goal[0]-=400
+        arm.update()
+        show.timeout=60.
+        show.last_seen=0.
+        self.assertEqual(show.waiting_pan(4.),arm.goal[0])
+        old=arm.goal[0]
+        for i in range(60):
+            q=show.waiting_pan(4.6+i*.02)
+            self.assertLessEqual(abs(q-arm.goal[0]),3)
+            arm.goal[0]=q
+            arm.update()
+        self.assertGreater(arm.goal[0],old)
+        show.cue_path=None
+        show.cue_lock=0
+        show.pan_resumes=1
+        show.missing_since=9.
+        show.notice_pose(12.,arm.goal[0])
+        self.assertEqual(show.cue_name,'recognize')
+        show.cue_path=show.cue_name=None
+        show.pan_resumes=2
+        show.missing_since=22.
+        show.notice_pose(25.,arm.goal[0])
+        self.assertIsNone(show.cue_name)
+
+    def test_single_frame_can_continue_a_nearby_lock_only(self):
+        from simulate import image
+        arm=Arm()
+        arm.goal=HIGH[:]
+        arm.update()
+        c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,
+                          pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        f=show.follow
+        f.record(.9,HIGH[0]);f.record(1.1,HIGH[0])
+        good=image(1.,HIGH[0],HIGH[0])
+        f.see(1.,good['stamp'],show.measurement(1.,good))
+        nearby=dict(image(1.1,HIGH[0],HIGH[0]+5),count=1)
+        self.assertIsNotNone(show.measurement(1.1,nearby))
+        for frame in (dict(nearby,valid=False),dict(nearby,confidence=.60),
+                      dict(image(1.1,HIGH[0],HIGH[0]+60),count=1)):
+            self.assertIsNone(show.measurement(1.1,frame))
+        self.assertIsNone(show.measurement(1.6,nearby))
+        show.waiting_person=True
+        self.assertIsNone(show.measurement(1.1,nearby))
+
     def test_walking_person_and_head_gestures_share_one_pan_command(self):
         from follow_bench4 import WalkingTarget
         arm=Arm()

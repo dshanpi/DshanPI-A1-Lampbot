@@ -3,10 +3,11 @@ import time
 from contextlib import contextmanager,nullcontext
 from types import SimpleNamespace
 
-from lamp_arm import Arm, guard, load, pack, store
+from lamp_arm import Arm, RANGE, guard, load, pack, store
 from light_program import select
 from powerwatch4 import IDS, sample
 from pan_damping import PanCompliance
+from center_follow import GAIN
 from pan4 import TravelPan, WalkingPan, reverse_crawl_blend
 from scene4 import Show
 from servo import SceneSpeeds, read, request, sync_positions, word
@@ -81,6 +82,33 @@ def pan_acceleration(fd,cancelled,record):
 
 
 class FromLook(Show):
+    # The drive brakes on stale frames at 0.42 s. Keep a short-lived visual
+    # association while stationary so one occlusion need not restart a greeting.
+    reacquire_after=1.10
+    look_dwell=5.
+
+    def measurement(self,t,d):
+        pair=super().measurement(t,d)
+        if pair or self.c.phase!='notice' or self.waiting_person:
+            return pair
+        stamp=d.get('stamp',0.)
+        follow=self.follow
+        if (not d.get('valid') or d.get('count') not in (1,2) or
+                d.get('confidence',0)<.72 or not 0<=t-stamp<=.20 or
+                follow.stamp is None or not 0<=stamp-follow.stamp<=.55 or
+                follow.goal_at_frame is None or follow.raw is None):
+            return None
+        # Count resets on a missed pose. Accept a fresh measured landmark
+        # early only when its type and camera-motion-corrected location agree.
+        pair=super().measurement(t,dict(d,count=3))
+        pan=follow.pan_at(stamp)
+        if pair and pair[0]==follow.key and pan is not None:
+            elapsed=stamp-follow.stamp
+            expected=follow.raw+GAIN*(pan-follow.goal_at_frame)+follow.drift*elapsed
+            if abs(pair[1]-expected)<=20.+36.*elapsed:
+                return pair
+        return None
+
     def accepts_extra_start(self,a):
         return diff(a.pos,LOOK)<=22 and diff(a.goal,HIGH)<=20
 
@@ -92,6 +120,7 @@ class FromLook(Show):
         self.neutral=self.a.goal[:]
         self.follow=WalkingPan()
         self.cue_lock=-1
+        self.welcomed_back=False
         self.missing_since=None
         self.start_cue('stretch',t)
         self.scan_damping=TravelPan()
@@ -144,8 +173,10 @@ class FromLook(Show):
             if self.timeout-t>4.:
                 if self.pan_resumes==0:
                     self.start_cue('hello',t)
-                elif self.missing_since is not None and t-self.missing_since>=.8 and t-self.cue_started>=8.:
+                elif (not self.welcomed_back and self.missing_since is not None and
+                      t-self.missing_since>=1.45 and t-self.cue_started>=8.):
                     self.start_cue('recognize',t)
+                    self.welcomed_back=True
             self.cue_lock=self.pan_resumes
             self.missing_since=None
         return self.cue_pose(t,pan)
@@ -186,6 +217,13 @@ class FromLook(Show):
             caps=SceneSpeeds(caps)
             caps[1]=min(caps[1],pan_speed_word(velocity,self.a.goal[0],self.a.feedback[0][0],q[0]))
         return super().send(q,caps) and endpoint
+
+    def waiting_pan(self,t):
+        # Keep the last view through ordinary occlusions. If the camera has
+        # remained pointed away for several seconds, ease back toward centre.
+        if self.follow.recentering or (t-self.last_seen>4.5 and abs(self.a.goal[0]-RANGE['ticks']['center'])>72):
+            return self.follow.recenter_goal(self.a,t,self.timeout-t)
+        return self.a.goal[0]
 
     def notice_done(self):
         return self.cue_path is None and super().notice_done()

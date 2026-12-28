@@ -68,8 +68,9 @@ class TravelPan(PanCompliance):
             lead=clamp(.30*speed,-5.,5.)
             dest=round(path+lead)
             return min(old+2,LEFT) if dest-old>=2 else old
+        step=3 if abs(speed)>90. and abs(a.goal[0]-a.pos[0])<12 else 2
         if speed>0:
-            return clamp(q,a.goal[0],min(LEFT,a.goal[0]+2))
+            return clamp(q,a.goal[0],min(LEFT,a.goal[0]+step))
         lead=clamp(.085*speed,-2.5,2.5)
         old=a.goal[0]
         # In the slower direction, blend measured speed damping into the
@@ -77,7 +78,7 @@ class TravelPan(PanCompliance):
         blend=clamp((abs(speed)-30.)/14.,0.,1.)
         trim=clamp(.10*(speed-self.rate),-3.,3.)
         q=round(path+lead+(1.-blend)*trim+blend*(q-path))
-        q=clamp(q,old-2,old)
+        q=clamp(q,old-step,old)
         return clamp(q,RIGHT,LEFT)
 
 
@@ -210,15 +211,39 @@ class PanFollow(CenterFollow):
         return dict(super().report(), control='PD-S4', brake=self.brake)
 
 class WalkingPan(PanFollow):
-    """Tuned for the powered demo's 50 Hz loop and two-count pan writes."""
-    max_speed=96.
-    max_acceleration=150.
-    max_jerk=820.
+    """Tuned for the powered demo's 50 Hz loop and bounded synchronous pan writes."""
+    max_speed=108.
+    max_acceleration=184.
+    max_jerk=960.
+
+    def see(self,t,stamp,pair):
+        before=self.stamp
+        previous_key=self.key
+        super().see(t,stamp,pair)
+        if self.stamp==before or pair is None:
+            return
+        # Estimate the target bearing at capture time, removing the turn of
+        # the camera before differentiating successive positions.
+        world=self.goal_at_frame-self.raw/GAIN
+        if previous_key!=self.key or before is None or stamp-before>.32 or not hasattr(self,'world'):
+            self.world_rate=0.
+        else:
+            dt=stamp-before
+            measured=clamp((world-self.world)/dt,-150.,150.)
+            self.world_rate+=dt/(dt+.14)*(measured-self.world_rate)
+        self.world=world
 
     def _ramp(self,a,dt,desired,apply):
-        # Drift is target motion with our own camera rotation removed.
-        # A quiet central target keeps the ordinary fine correction.
-        if apply and self.hit_count>=3:
-            drift=math.copysign(max(0.,abs(self.drift)-12.),self.drift)
-            desired-=.60*drift/GAIN
+        fresh=(not self.recentering and self.stamp is not None and
+               self.last-self.stamp<=.30 and self.last-self.received<.19 and
+               self.hit_count>=3 and hasattr(self,'world'))
+        if fresh:
+            v=self.world_rate
+            feed=math.copysign(max(0.,abs(v)-6.),v)
+            target=self.world+feed*min(.23,self.last-self.stamp+.10)
+            e=target-a.pos[0]
+            # Add subject speed to the position correction so a person
+            # crossing the centre does not cause a stop and restart.
+            desired=feed+3.3*e
+            apply=abs(e)>4. or abs(feed)>6.
         return super()._ramp(a,dt,desired,apply)

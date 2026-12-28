@@ -152,9 +152,8 @@ class CenterFollow:
             return goal
         return self._ramp(a,dt,desired,fresh and not self.locked)
 
-    def recenter(self,c,t,remaining):
+    def recenter_goal(self,a,t,remaining):
         # Independent, inward-only search. No predicted person position.
-        a=c.a
         if self.last is not None and t-self.last>.080:self.stop_motion()
         dt=0. if self.last is None else clamp(t-self.last,0.,.026)
         self.last=t
@@ -166,7 +165,11 @@ class CenterFollow:
         self.p_term=self.d_term=0.
         desired=clamp(1.45*delta,-46.,46.) if remaining>1.15 and abs(delta)>2 else 0.
         q=self._ramp(a,dt,desired,desired!=0)
-        q=clamp(q,min(a.goal[0],center),max(a.goal[0],center))
+        return clamp(q,min(a.goal[0],center),max(a.goal[0],center))
+
+    def recenter(self,c,t,remaining):
+        a=c.a
+        q=self.recenter_goal(a,t,remaining)
         before=a.goal[0]
         self._send(c,t,q)
         self.return_travel+=abs(a.goal[0]-before)
