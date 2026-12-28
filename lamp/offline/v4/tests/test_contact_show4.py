@@ -270,6 +270,12 @@ class ContactSceneTest(unittest.TestCase):
                raw_goals=q,ticks=[q[0]-1,*LOOK[1:]],
                feedback=[[v,0,0,0,0,0] for v in q])
         self.assertTrue(held_scan_return(h))
+        angled=dict(h,raw_goals=q[:],ticks=h['ticks'][:])
+        angled['raw_goals'][3]-=21
+        angled['ticks'][3]=HIGH[3]+3
+        self.assertTrue(held_scan_return(angled))
+        angled['ticks'][3]=HIGH[3]-18
+        self.assertFalse(held_scan_return(angled))
         h['feedback'][0][5]=1
         self.assertFalse(held_scan_return(h))
         h['feedback'][0][5]=0
@@ -520,6 +526,57 @@ class ContactSceneTest(unittest.TestCase):
                 self.assertEqual(controller.phase,'desk_handoff')
                 self.assertEqual(controller.show_outcome,'followed' if person else 'no_person')
                 self.assertEqual('notice' in phases,person)
+
+    def test_face_above_and_below_drives_pitch_with_shoulders_visible(self):
+        from scenes import AXIS
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',21)
+        locked=None
+        offsets=[]
+        for i in range(4200):
+            t=i*.02
+            a.update()
+            elapsed=0 if locked is None else t-locked
+            f=image(t,a.pos[0],HIGH[0])
+            # Shoulders stay centred while a diagonal face moves up, down, then disappears.
+            y=(-75 if elapsed<6 else 75)-(a.pos[3]-HIGH[3])
+            x=28+(a.pos[0]-HIGH[0])
+            nose=[.5+(x*AXIS[0]+y*AXIS[1])/640,.5+(x*AXIS[1]-y*AXIS[0])/360]
+            if elapsed<13:
+                f.update(kind='shoulders',nose=nose,nose_score=.95)
+            before=a.goal[:]
+            show.tick(t,f)
+            if c.phase=='notice':
+                if locked is None:locked=t
+                offsets.append((elapsed,show.face_offset))
+                self.assertLessEqual(abs(before[3]-a.goal[3]),2)
+            if show.finished:break
+        self.assertEqual(c.phase,'desk_handoff')
+        self.assertLess(min(v for t,v in offsets if t<6),-40)
+        self.assertGreater(max(v for t,v in offsets if 6<t<13),40)
+        held=[v for t,v in offsets if 15<t<19]
+        self.assertEqual(min(held),max(held))
+        self.assertEqual(a.goal,HIGH)
+
+    def test_camera_ray_solves_both_joint_angles_at_a_pitched_pose(self):
+        import math
+        from contact_show4 import face_bearing,FOCAL_PX,RAD_PER_TICK
+        from scenes import AXIS
+        for start,pan,tilt in ((0,0,0),(100,-.17,.09),(-110,.12,-.10)):
+            pitch=start*RAD_PER_TICK
+            down=math.sin(pitch+tilt)
+            forward=math.cos(pitch+tilt)*math.cos(pan)
+            right=-math.cos(pitch+tilt)*math.sin(pan)
+            z=forward*math.cos(pitch)+down*math.sin(pitch)
+            u=right*FOCAL_PX/z
+            v=(down*math.cos(pitch)-forward*math.sin(pitch))*FOCAL_PX/z
+            point=(.5+(u*AXIS[0]+v*AXIS[1])/640,.5+(u*AXIS[1]-v*AXIS[0])/360)
+            y,p=face_bearing(point,LOOK[3]+start)
+            self.assertAlmostEqual(y,pan,places=5)
+            self.assertAlmostEqual(p,tilt,places=5)
 
     def test_restart_from_live_desktop(self):
         h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,raw_goals=READ[:],

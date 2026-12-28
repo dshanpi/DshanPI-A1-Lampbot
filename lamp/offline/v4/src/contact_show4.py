@@ -1,5 +1,7 @@
 """Hand off from the loaded lift to the normal camera and lighting scene."""
+import math
 import time
+from collections import deque
 from contextlib import contextmanager,nullcontext
 from types import SimpleNamespace
 
@@ -10,6 +12,7 @@ from pan_damping import PanCompliance
 from center_follow import GAIN
 from pan4 import TravelPan, WalkingPan, reverse_crawl_blend
 from scene4 import Show
+from scenes import AXIS
 from servo import SceneSpeeds, read, request, sync_positions, word
 from start4 import dispatch
 from trajectory4 import CAPS, Curve, DESK, FOLD, FOLDED, HIGH, LEFT, LOOK, READ, RIGHT, diff, fold
@@ -115,14 +118,90 @@ def pan_start_force(fd,record):
         record('pan_start_force_restored',dict(current=original[0],lock=1))
 
 
+RAD_PER_TICK=math.tau/4096.
+# Effective focal length estimated from this lamp's measured near-centre yaw
+# response. Both axes refer to the same raw 640 x 360 image, before rotation.
+FOCAL_PX=GAIN/RAD_PER_TICK
+
+def face_bearing(point,pitch_ticks):
+    dx,dy=(point[0]-.5)*640,(point[1]-.5)*360
+    right=dx*AXIS[0]+dy*AXIS[1]
+    down=dx*AXIS[1]-dy*AXIS[0]
+    pitch=(pitch_ticks-LOOK[3])*RAD_PER_TICK
+    forward=FOCAL_PX*math.cos(pitch)-down*math.sin(pitch)
+    vertical=FOCAL_PX*math.sin(pitch)+down*math.cos(pitch)
+    yaw=math.atan2(right,forward)
+    elevation=math.atan2(vertical,math.hypot(forward,right))
+    return -yaw,elevation-pitch
+
 class FromLook(Show):
     # The drive brakes on stale frames at 0.42 s. Keep a short-lived visual
     # association while stationary so one occlusion need not restart a greeting.
     reacquire_after=1.10
     look_dwell=5.
 
-    def measurement(self,t,d):
+    @staticmethod
+    def face_frame(d):
+        nose=d.get('nose')
+        if (isinstance(nose,(list,tuple)) and len(nose)==2 and
+                all(isinstance(v,(float,int)) and .02<v<.98 for v in nose) and
+                d.get('confidence',0)>=.70 and d.get('nose_score',0)>.65):
+            return dict(d,kind='nose',point=nose)
+        return d
+
+    def observe(self,t,d):
+        self.pitch_history.append((t,self.a.pos[3]))
+        previous=self.last_seen
+        d=self.face_frame(d)
+        super().observe(t,d)
+        if self.last_seen==previous:
+            return
+        if self.seen[-1][1][0]!='nose':
+            self.face_error=None
+            self.face_solution=None
+            return
+        x,y=d['point']
+        # Detector coordinates have already been mapped back to the raw frame.
+        # Camera down is perpendicular to the calibrated pan axis, toward +X.
+        error=(x-.5)*640*AXIS[1]-(y-.5)*360*AXIS[0]
+        continuous=self.face_solution is not None and self.last_seen-self.face_stamp<.24
+        self.face_error=error
+        self.face_stamp=self.last_seen
+        pitch=self.pitch_at(self.face_stamp)
+        pan=self.follow.pan_at(self.face_stamp)
+        if pan is None:
+            self.face_solution=None
+            return
+        yaw,tilt=face_bearing(d['point'],pitch)
+        target=pitch+tilt/RAD_PER_TICK
+        self.filtered_pitch=self.filtered_pitch+.42*(target-self.filtered_pitch) if continuous else target
+        self.face_solution=dict(yaw_deg=round(math.degrees(yaw),3),
+                                pitch_deg=round(math.degrees(tilt),3),
+                                pan_ticks=round(pan+yaw/RAD_PER_TICK),
+                                pitch_ticks=round(pitch+tilt/RAD_PER_TICK),
+                                measured_ticks=[round(pan),round(pitch)])
+
+    def pitch_at(self,stamp):
+        old_t,old_p=self.pitch_history[0]
+        for t,p in self.pitch_history:
+            if t>=stamp:
+                f=max(0.,(stamp-old_t)/(t-old_t)) if t>old_t else 0.
+                return old_p+f*(p-old_p)
+            old_t,old_p=t,p
+        return old_p
+
+    def angular_measurement(self,t,d):
         pair=super().measurement(t,d)
+        if pair and pair[0][0]=='nose':
+            yaw,_=face_bearing(d['point'],self.pitch_at(d['stamp']))
+            # WalkingPan accepts pixel-equivalent angular error to preserve its
+            # tuned timing and jerk limits. Positive base travel is camera left.
+            pair=(pair[0],-yaw/RAD_PER_TICK*GAIN)
+        return pair
+
+    def measurement(self,t,d):
+        d=self.face_frame(d)
+        pair=self.angular_measurement(t,d)
         if pair or self.c.phase!='notice' or self.waiting_person:
             return pair
         stamp=d.get('stamp',0.)
@@ -134,7 +213,7 @@ class FromLook(Show):
             return None
         # Count resets on a missed pose. Accept a fresh measured landmark
         # early only when its type and camera-motion-corrected location agree.
-        pair=super().measurement(t,dict(d,count=3))
+        pair=self.angular_measurement(t,dict(d,count=3))
         pan=follow.pan_at(stamp)
         if pair and pair[0]==follow.key and pan is not None:
             elapsed=stamp-follow.stamp
@@ -152,6 +231,14 @@ class FromLook(Show):
         self.deadline=t
         self.arrival_speeds=None
         self.neutral=self.a.goal[:]
+        self.face_offset=0.
+        self.face_speed=0.
+        self.face_error=None
+        self.face_stamp=-1.
+        self.face_clock=t
+        self.sent_pitch=None
+        self.pitch_history=deque([(t,self.a.pos[3])],maxlen=32)
+        self.face_solution=None
         self.follow=WalkingPan()
         self.cue_lock=-1
         self.welcomed_back=False
@@ -180,6 +267,7 @@ class FromLook(Show):
         rate={'lean':50,'listen':34,'wonder':40}.get(name,68)
         knots=[([*self.neutral[:3],pitch+dp,roll+side*dr],rate) for dp,dr in poses[name]]
         start=[*self.neutral[:3],*self.a.goal[3:]]
+        start[3]-=round(self.face_offset)
         self.cue_path=Curve(start,knots,width=.60,local_blends=True)
         self.cue_name=name
         self.cue_started=t
@@ -189,8 +277,11 @@ class FromLook(Show):
         self.events.append((round(t-self.t0,3),name))
 
     def cue_pose(self,t,pan):
+        resting=[pan,*self.neutral[1:]]
+        resting[3]+=round(self.face_offset)
         if self.cue_path is None:
-            return [pan,*self.neutral[1:]]
+            resting[3]=self.a.goal[3]+max(-2,min(2,resting[3]-self.a.goal[3]))
+            return resting
         dt=t-self.cue_last
         self.cue_last=t
         # Commit both wrists together. If a packet was withheld, the curve
@@ -202,10 +293,11 @@ class FromLook(Show):
         if self.cue_time>=self.cue_path.duration:
             self.cue_path=None
             self.cue_name=None
-            return [pan,*self.neutral[1:]]
+            return self.cue_pose(t,pan)
         step=min(.026,dt) if 0<=dt<=.080 else 0.
         when=min(self.cue_time+step,self.cue_path.duration)
         pose=self.cue_path.sample(when)
+        pose[3]+=round(self.face_offset)
         self.pending_cue=(when,pose[3:])
         for i in (3,4):
             pose[i]=self.a.goal[i]+max(-2,min(2,pose[i]-self.a.goal[i]))
@@ -241,6 +333,17 @@ class FromLook(Show):
             self.played.add(name)
 
     def notice_pose(self,t,pan):
+        dt=t-self.face_clock
+        self.face_clock=t
+        if 0<dt<=.080 and self.sent_pitch in (None,self.a.goal[3]):
+            demand=0.
+            if not self.waiting_person and self.face_solution is not None and t-self.face_stamp<=.24 and t<self.timeout:
+                e=self.filtered_pitch-(self.neutral[3]+self.face_offset)
+                demand=max(-62.,min(62.,1.22*(max(0.,e-5.)+min(0.,e+5.))))
+            self.face_speed+=max(-165.*dt,min(165.*dt,demand-self.face_speed))
+            self.face_offset=max(-145.,min(145.,self.face_offset+self.face_speed*dt))
+        else:
+            self.face_speed=0.
         if self.waiting_person:
             if self.missing_since is None:
                 self.missing_since=self.last_seen
@@ -260,7 +363,9 @@ class FromLook(Show):
             self.missing_since=None
             self.loss_duration=None
         self.contextual_cue(t)
-        return self.cue_pose(t,pan)
+        pose=self.cue_pose(t,pan)
+        self.sent_pitch=pose[3]
+        return pose
 
     def recheck(self,t,axis,volts,samples):
         isolated=not self.confirm
@@ -322,11 +427,31 @@ class FromLook(Show):
         return self.cue_path is None and super().notice_done()
 
     def scene_curve(self,name,points):
+        if name=='scan':
+            scan=[]
+            pan=self.a.goal[0]
+            for (q,speed),offset in zip(points,(-45,45,0),strict=True):
+                target=[*q[:3],self.neutral[3]+offset,q[4]]
+                # Change height early in each sweep. Spreading a few wrist
+                # counts over the whole pan stroke stalls the loaded wrist.
+                delta=q[0]-pan
+                if abs(delta)>140:
+                    scan.append(([pan+(110 if delta>0 else -110),*target[1:]],speed))
+                scan.append((target,speed))
+                pan=q[0]
+            points=scan
         if name in ('scan','front'):
             rate=84 if name=='scan' else 94
             return Curve(self.a.goal,[(pose,rate) for pose,_ in points],.80,
                          limits=(96.,55.,44.,78.,32.),local_blends=True)
         return super().scene_curve(name,points)
+
+    def lock(self,t,dt):
+        if not super().lock(t,dt):
+            return False
+        self.face_offset=self.a.goal[3]-self.neutral[3]
+        self.face_clock=t
+        return True
 
     def returning(self,t):
         if self.a.goal!=HIGH:
@@ -683,8 +808,13 @@ def desk_return(h):
 
 def held_scan_return(h):
     q,p=h['raw_goals'],h['ticks']
+    neutral=q[3]==HIGH[3]
+    # A held vertical scan may have stopped with a small pitch command
+    # while the shaft is still at LOOK. Returning toward the shaft unloads it.
+    unloading=(abs(q[3]-HIGH[3])<=52 and abs(p[3]-HIGH[3])<=16 and
+               abs(p[3]-HIGH[3])<abs(p[3]-q[3])<=28)
     return (min(LEFT,RIGHT)<=q[0]<=max(LEFT,RIGHT) and abs(p[0]-q[0])<=12 and
-            q[1:]==HIGH[1:] and diff(p[1:],LOOK[1:])<=22 and
+            q[1:3]==HIGH[1:3] and q[4]==HIGH[4] and (neutral or unloading) and diff(p[1:],LOOK[1:])<=22 and
             h['actual_caps']==[1000]*5 and h['torque_on']==h['locked']==[1]*5 and
             all(not r[1] and not r[4] and not r[5] for r in h['feedback']))
 
@@ -697,7 +827,7 @@ def recenter_held_scan(fd,h,capture,cancelled,record):
         guard(held_scan_return(h) and h['raw_goals']==q and min(h['volts'])>=5.,
               'scan hold changed before return')
         time.sleep(.10)
-    if q[0]!=HIGH[0]:
+    if q!=HIGH:
         coordinated(fd,h,capture,cancelled,record,Curve(q,[(HIGH,45)]),full=True,rolling=True)
     return capture('return_centered')
 
@@ -862,6 +992,9 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 row=scene.report(time.monotonic())
                 row['tracking_input']=bench.source if bench is not None else 'lamp_camera'
                 row['head_cue']=scene.show.cue_name
+                row['face_pitch']={'error_px':scene.show.face_error if t-scene.show.face_stamp<=.24 else None,
+                                   'offset_ticks':round(scene.show.face_offset,1)}
+                row['face_bearing']=scene.show.face_solution if 0<=t-scene.show.face_stamp<=.24 else None
                 record(row['phase'],row)
                 period=scene.show.scan_review_period if scene.show.confirm else .020
                 time.sleep(max(.001,t+period-time.monotonic()))

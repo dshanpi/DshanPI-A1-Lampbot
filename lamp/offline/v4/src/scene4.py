@@ -427,6 +427,9 @@ class Show:
     def notice_done(self):
         return abs(self.follow.velocity)<1.
 
+    def farewell_available(self):
+        return diff(self.a.goal[1:],HIGH[1:])<=25
+
     def notice_pose(self,t,pan):
         return [pan,*self.a.goal[1:]]
 
@@ -606,7 +609,7 @@ class Show:
             if t>=self.timeout and self.notice_done():
                 person_present=not self.waiting_person and t-self.last_seen<.28 and len(self.seen)>=3
                 c.show_outcome='followed' if person_present else 'lost_person'
-                if person_present and abs(self.seen[-1][2])<65:
+                if person_present and abs(self.seen[-1][2])<65 and self.farewell_available():
                     c.greet_at=t
                     self.plan('gesture',expression(a.goal,self.style),t)
                 else:self.returning(t)
