@@ -11,7 +11,7 @@ from pan4 import TravelPan, reverse_crawl_blend
 from scene4 import Show
 from servo import SceneSpeeds, read, request, sync_positions, word
 from start4 import dispatch
-from trajectory4 import CAPS, Curve, DESK, HIGH, LEFT, LOOK, READ, RIGHT, diff
+from trajectory4 import CAPS, Curve, DESK, FOLD, FOLDED, HIGH, LEFT, LOOK, READ, RIGHT, diff, fold
 from witness4 import WitnessArm, WitnessSession
 
 
@@ -141,6 +141,60 @@ def at_desk(h,pan_allowance=0):
           abs(pan)<=pan_allowance and h['actual_caps']==[1000]*5 and diff(h['ticks'],expected)<=22 and
           all(not r[1] and not r[4] and not r[5] for r in h['feedback']),
           'verified desktop position required')
+
+
+def at_fold(h):
+    guard(h['raw_goals']==FOLD and diff(h['ticks'],FOLDED)<=16 and
+          h['torque_on']==h['locked']==[1]*5 and h['actual_caps']==[1000]*5 and
+          all(not r[1] and not r[4] and not r[5] for r in h['feedback']),
+          'verified powered fold required')
+
+
+# Measured on this lamp. A large forward shoulder sweep lowers the shade
+# mid-lift. The wrist clears the desk as the shoulder retracts in one pass.
+WAKE_CLEAR=[2016,1018,3064,2350,2649]
+
+
+def fold_entry(h):
+    if h['raw_goals']==FOLD:
+        at_fold(h)
+    else:
+        at_desk(h)
+
+
+def fold_rise_check(fd,capture,cancelled,record,ascending):
+    from contact_rise4 import coordinated,unload_excess
+    h=capture('rise_entry' if ascending else 'fold_entry')
+    if ascending:
+        at_fold(h)
+        curve=Curve(FOLD,[(WAKE_CLEAR,52)])
+    else:
+        fold_entry(h)
+        if h['raw_goals']==FOLD:
+            record('fold_verified',h)
+            return
+        curve=Curve(READ,fold())
+    try:
+        coordinated(fd,h,capture,cancelled,record,curve,full=True,rolling=True)
+    except RuntimeError as exc:
+        if ascending and str(exc) in ('elbow failed to break away','elbow high-drive window elapsed',
+                                      'current or drive limit','excess group tracking error'):
+            unload_excess(fd,cancelled,record)
+        raise
+    h=capture('rise_arrival' if ascending else 'fold_arrival')
+    if not ascending:
+        at_fold(h)
+        record('fold_verified',h)
+        return
+    guard(h['raw_goals']==WAKE_CLEAR and diff(h['ticks'],WAKE_CLEAR)<=36 and h['torque_on']==[1]*5,
+          'wake endpoint feedback')
+    record('wake_verified',h)
+    # Finish this repeatable startup check at the same powered fold.
+    coordinated(fd,h,capture,cancelled,record,Curve(WAKE_CLEAR,[(FOLD,48)]),
+                full=True,rolling=True)
+    h=capture('fold_arrival')
+    at_fold(h)
+    record('fold_verified',h)
 
 
 class PreviousReversePan(TravelPan):

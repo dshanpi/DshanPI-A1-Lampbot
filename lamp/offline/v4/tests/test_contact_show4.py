@@ -9,6 +9,29 @@ from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_fold_wake_keeps_bearings_and_requires_powered_fold(self):
+        from contact_show4 import WAKE_CLEAR, at_fold, fold_entry
+        from trajectory4 import FOLD, FOLDED
+        h=dict(ticks=FOLDED[:],raw_goals=FOLD[:],torque_on=[1]*5,
+               locked=[1]*5,actual_caps=[1000]*5,
+               feedback=[[v,0,0,0,0,0] for v in FOLDED])
+        fold_entry(h)
+        for start,end in ((FOLD,WAKE_CLEAR),(WAKE_CLEAR,FOLD)):
+            curve=Curve(start,[(end,52)])
+            samples=[curve.sample(i*.02) for i in range(int(curve.duration/.02)+2)]
+            self.assertEqual(samples[-1],end)
+            self.assertTrue(all(q[0]==FOLD[0] and q[4]==FOLD[4] for q in samples))
+            for axis in (1,2,3):
+                self.assertTrue(all((b[axis]-a[axis])*(end[axis]-start[axis])>=0
+                                    for a,b in zip(samples,samples[1:])))
+        h['torque_on'][2]=0
+        with self.assertRaises(RuntimeError):
+            at_fold(h)
+        h['torque_on'][2]=1
+        h['ticks'][2]-=100
+        with self.assertRaises(RuntimeError):
+            fold_entry(h)
+
     def test_late_encoder_sample_only_refreshes_reverse_pan(self):
         arm=SimpleNamespace(pos=[2100])
         with patch('contact_show4.read',return_value=(2099).to_bytes(2,'little')) as reader:
