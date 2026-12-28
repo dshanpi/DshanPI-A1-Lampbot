@@ -30,6 +30,28 @@ class ContactSceneTest(unittest.TestCase):
             (folder/'desk-contact-2.jsonl').write_text('{"stage":"final_readback"}\n')
             self.assertFalse(recent_return_relief(h))
 
+    def test_late_elbow_sample_only_accepts_nearby_downhill_feedback(self):
+        from contact_rise4 import latest_descending_elbow
+        for raw,expected in ((None,2920),(2916,2916),(2915,2920),(2921,2920)):
+            data=raw if raw is None else raw.to_bytes(2,'little')
+            with patch('contact_rise4.read',return_value=data) as reader:
+                self.assertEqual(latest_descending_elbow(None,2920),expected)
+                reader.assert_called_once_with(None,3,56,2)
+
+    def test_loaded_return_speed_profile_reaches_desk_for_either_elbow_offset(self):
+        from contact_show4 import look_return_curve,on_supported_return,return_support
+        from contact_rise4 import DeskReturnSpeeds
+        from servo import SceneSpeeds,position_packet
+        for fraction in (.64,.66):
+            path=look_return_curve(HIGH,return_support(HIGH,fraction,shoulder_lead=True))
+            self.assertTrue(all(on_supported_return(q) for q in path.points))
+            self.assertEqual(path.sample(path.duration),READ)
+            speeds=[path.evaluate(i*.02)[1][3] for i in range(int(path.duration/.02))]
+            self.assertGreater(max(speeds),112)
+            self.assertLessEqual(max(speeds),DeskReturnSpeeds.ceilings[4])
+        with self.assertRaises(ValueError):
+            position_packet({4:3000},SceneSpeeds({4:144}))
+
     def test_return_recognizes_held_first_leg(self):
         from contact_show4 import on_supported_return,relieved_return,return_pickup,return_support
         for lead in (False,True):

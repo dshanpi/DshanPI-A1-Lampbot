@@ -5,7 +5,7 @@ from math import ceil
 
 from lamp_arm import Arm, guard, pack, within
 from powerwatch4 import IDS
-from servo import FoldRiseSpeeds,SceneSpeeds,sync_positions
+from servo import FoldRiseSpeeds,SceneSpeeds,read,sync_positions,word
 from trajectory4 import Curve
 
 
@@ -149,6 +149,22 @@ def unload_excess(fd,cancelled,record):
     return True
 
 
+def latest_descending_elbow(fd,position):
+    # Other axes were sampled after ID 3. Use the newer measured position
+    # only when it agrees with the observed downhill movement.
+    raw=read(fd,3,56,2)
+    if raw:
+        fresh=word(raw)
+        if 0<=position-fresh<=4:
+            return fresh
+    return position
+
+
+class DeskReturnSpeeds(SceneSpeeds):
+    """Only for the monitored diagonal from the taught look pose to the desk."""
+    ceilings={2:88,3:74,4:146}
+
+
 def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold_rise=False,desk_stroke=False):
     """Keep a short reference ahead of the drive, at the joint's actual path speed."""
     lead=min(curve.duration,clock+.085*scale)
@@ -158,7 +174,7 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold
     if fold_rise:
         speeds=FoldRiseSpeeds()
     elif desk_stroke:
-        speeds=SceneSpeeds()
+        speeds=DeskReturnSpeeds()
     for k,(value,v,old,r) in enumerate(zip(predicted,velocity,previous,feedback)):
         if k==2 and abs(v)>1e-6:
             fade=min(1.,abs(v)*scale/10.)
@@ -291,6 +307,10 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             # the required command. Reach the bounded reference at the
             # original curve speed; freeze the group there until it moves.
             speed=1. if gap[2]<pickup_gap else 0.
+        if desk_stroke and q[2]<=p[2] and gap[2]<pickup_gap and max(gap[1],gap[3])<=37:
+            # The supported return carries a static elbow offset. Crossing 40
+            # counts should not switch the shared clock from braking to cruise.
+            speed=max(.30,min(1.,(50-max(gap[1],gap[3]))/15.))
         if loaded_clock:
             # A held elbow carries a static encoder offset; crossing that offset
             # should not abruptly brake and restart the other joints.
@@ -312,6 +332,10 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             offset=max(-4.,min(4.,.85*(residual-elbow_bias)))
             if velocity[2]<0:
                 offset=max(-3.,min(3.,.08*(velocity[2]*scale-elbow_speed)))
+            if desk_stroke:
+                # Keep advancing the return reference through a brief breakaway.
+                # Retarding it after each burst makes the next static interval longer.
+                offset=0.
             if loaded_clock and velocity[2]<0:
                 # Near breakaway the shaft can advance in a burst. Removing
                 # that velocity spike from the reference avoids a command
@@ -323,7 +347,10 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             if loaded_clock and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
                 # encoder. Shoulder and wrist can still reach the next support.
-                changes[3]=min(q[2],max(changes[3],p[2]-55))
+                shaft=p[2]
+                if changes[3]<shaft-55 and elbow_speed<-45. and h['load'][2]<400:
+                    shaft=latest_descending_elbow(fd,shaft)
+                changes[3]=min(q[2],max(changes[3],shaft-55))
                 if changes[3]==q[2]:
                     del changes[3],speeds[3]
             if changes:
