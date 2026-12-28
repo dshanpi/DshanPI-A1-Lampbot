@@ -324,6 +324,47 @@ def iter_follow_rows(path):
                 yield row
 
 
+def loaded_plateaus(path):
+    """Measured shaft flat-lines while its own internal reference advances."""
+    result={}
+    for name,k in (('base',0),('wrist',3)):
+        previous=start=None
+        durations=[]
+        jump=[]
+        direction=0
+        def finish(next_position=None):
+            if start is None or previous is None:
+                return
+            elapsed=previous[0]-start[0]
+            if elapsed>=.100 and abs(previous[2]-start[2])>=3:
+                durations.append(elapsed)
+                if next_position is not None:
+                    jump.append(abs(next_position-previous[1]))
+        for row in iter_follow_rows(path):
+            d=row['data']
+            if row['stage']!='notice' or not d.get('feedback'):
+                finish()
+                previous=start=None
+                continue
+            point=(row['at'],d['ticks'][k],d['feedback'][k][0])
+            if previous is not None:
+                dt=point[0]-previous[0]
+                if not 0<dt<.055 or point[1]!=previous[1]:
+                    finish(point[1] if 0<dt<.055 else None)
+                    start=None
+                elif point[2]!=previous[2]:
+                    sign=1 if point[2]>previous[2] else -1
+                    if start is None or sign!=direction:
+                        finish()
+                        start=previous
+                    direction=sign
+            previous=point
+        finish()
+        result[name]=dict(count=len(durations),max_ms=round(1000*max(durations,default=0)),
+                          max_release_ticks=max(jump,default=None))
+    return result
+
+
 def short_wrist_turns(path):
     """Score the new excursion, including small reversals after a small stroke."""
     direction=0
@@ -428,6 +469,7 @@ if __name__ == '__main__':
             print('ripple',json.dumps(tracking_ripple(log)))
             print('inclusive',json.dumps(inclusive_pauses(log)))
             print('wrist_turns',json.dumps(wrist_turns(log)))
+            print('loaded_plateaus',json.dumps(loaded_plateaus(log)))
             print('short_wrist_ticks_ms',json.dumps(short_wrist_turns(log)))
             small=small_target_response(log)
             if small:

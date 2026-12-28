@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
+from follow_metrics4 import loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -48,6 +48,20 @@ class TrackingRippleTest(unittest.TestCase):
                 for t,stage,q,pos in samples:
                     out.write(json.dumps(dict(at=t,stage=stage,data=dict(goals=[q]*5,ticks=[pos]*5)))+'\n')
             self.assertEqual(wrist_turns(path),dict(count=1,unresolved=1,median_ms=300,max_ms=300))
+
+    def test_loaded_plateau_excludes_wait_before_reference_and_gaps(self):
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'shaft.jsonl'
+            with path.open('w') as out:
+                for n in range(38):
+                    q=min(110,100+max(0,n-10))
+                    pos=100 if n<21 else 106
+                    stage='recheck' if 24<=n<=26 else 'notice'
+                    d=dict(ticks=[pos]*5,goals=[q]*5,feedback=[[q]]*5)
+                    out.write(json.dumps(dict(at=.02*n,stage=stage,data=d))+'\n')
+            result=loaded_plateaus(path)
+            for value in result.values():
+                self.assertEqual(value,dict(count=1,max_ms=200,max_release_ticks=6))
 
     def test_short_turn_counts_unanswered_small_command(self):
         samples=[(0,100,100),(.1,115,115),(.2,112,114),(.3,106,113),
