@@ -205,12 +205,12 @@ def fold_rise_check(fd,capture,cancelled,record,ascending):
 def folded_look_curve():
     # Start unfolding the elbow during the clearance stroke. Carry wrist
     # support through breakaway and unwind it over the remaining elbow travel.
-    points=[([2016,1072,3018,2769,2649],110),
-            ([2020,1175,2695,3040,2648],142),
-            ([2094,1290,2430,2930,2614],142),
-            ([2217,1408,2115,2756,2592],142),
+    points=[([2016,1072,3022,2771,2649],110),
+            ([2020,1148,2695,3050,2648],161),
+            ([2094,1258,2430,2944,2614],161),
+            ([2217,1408,2115,2756,2592],161),
             (HIGH,114)]
-    return Curve(FOLD,points,limits=(68.,98.,142.,114.,32.),local_blends=True)
+    return Curve(FOLD,points,limits=(68.,98.,161.,118.,32.),local_blends=True)
 
 
 def forearm_check(fd,capture,cancelled,record):
@@ -389,23 +389,27 @@ def pitch_comparison(fd,capture,cancelled,record):
     record('desk_verified',h)
 
 
-def return_support(source,elbow_fraction=.20):
+def return_support(source,elbow_fraction=.20,shoulder_lead=False):
     support=[round(a+.64*(b-a)) for a,b in zip(source,READ)]
     support[2]=round(source[2]+elbow_fraction*(READ[2]-source[2]))
+    if shoulder_lead:
+        support[1]=round(source[1]+.68*(READ[1]-source[1]))
     return support
 
 
-def return_pickup(source):
+def return_pickup(source,shoulder_lead=False):
     pickup=[round(a+.20*(b-a)) for a,b in zip(source,READ)]
     pickup[2]=round(source[2]+.32*(READ[2]-source[2]))
+    if shoulder_lead:
+        pickup[1]=round(source[1]+.25*(READ[1]-source[1]))
     return pickup
 
 
-def supported_reference(q,elbow_fraction=.20):
-    support=return_support(HIGH,elbow_fraction)
+def supported_reference(q,elbow_fraction=.20,shoulder_lead=False):
+    support=return_support(HIGH,elbow_fraction,shoulder_lead)
     a,b=(HIGH,support) if q[3]<support[3] else (support,READ)
     if a==HIGH and elbow_fraction in (.68,.71):
-        pickup=return_pickup(HIGH)
+        pickup=return_pickup(HIGH,shoulder_lead)
         a,b=(HIGH,pickup) if q[3]<pickup[3] else (pickup,support)
     u=(q[3]-a[3])/(b[3]-a[3])
     if 0<=u<=1:
@@ -413,7 +417,8 @@ def supported_reference(q,elbow_fraction=.20):
 
 
 def on_supported_return(q):
-    refs=(supported_reference(q,fraction) for fraction in (.20,.15,.68,.71))
+    refs=(supported_reference(q,fraction,lead) for fraction in (.20,.15,.68,.71)
+          for lead in ((False,True) if fraction in (.68,.71) else (False,)))
     return any(ref is not None and diff(q,ref)<=4 for ref in refs)
 
 
@@ -510,9 +515,9 @@ def return_with_support(fd,h,capture,cancelled,record):
             elbow_fraction=.68 if h['ticks'][2]-q[2]>=20 else .71
         else:
             elbow_fraction=.15 if h['ticks'][2]-q[2]>=20 else .20
-        support=return_support(HIGH if on_supported_return(q) else q,elbow_fraction)
+        support=return_support(HIGH if on_supported_return(q) else q,elbow_fraction,shoulder_lead=from_look)
     if from_look:
-        points=[(return_pickup(q),84),(support,92),(READ,88)]
+        points=[(return_pickup(q,shoulder_lead=True),100),(support,110),(READ,104)]
     elif q[3]>=return_support(HIGH)[3]:
         # Past the supporting waypoint, resume the remaining diagonal from rest.
         points=[(READ,32)]
@@ -520,7 +525,7 @@ def return_with_support(fd,h,capture,cancelled,record):
         points=[(support,59),(READ,51)]
     try:
         if from_look:
-            curve=Curve(q,points,limits=(68.,60.,48.,94.,32.),local_blends=True)
+            curve=Curve(q,points,limits=(68.,66.,48.,110.,32.),local_blends=True)
             interpolation=motion_acceleration(fd,cancelled,record,3,12,'return_elbow_acceleration')
         else:
             curve=Curve(q,points)

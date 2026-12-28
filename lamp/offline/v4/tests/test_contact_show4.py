@@ -32,7 +32,9 @@ class ContactSceneTest(unittest.TestCase):
 
     def test_return_recognizes_held_first_leg(self):
         from contact_show4 import on_supported_return,relieved_return,return_pickup,return_support
-        self.assertTrue(on_supported_return(return_pickup(HIGH)))
+        for lead in (False,True):
+            self.assertTrue(on_supported_return(return_pickup(HIGH,shoulder_lead=lead)))
+            self.assertTrue(on_supported_return(return_support(HIGH,.68,shoulder_lead=lead)))
         self.assertTrue(on_supported_return(return_support(HIGH,.71)))
         held=[2176,1563,2145,2809,2592]
         self.assertTrue(on_supported_return(held))
@@ -114,8 +116,8 @@ class ContactSceneTest(unittest.TestCase):
         cruise=[velocity for pose,velocity in samples if 2820<=pose[2]<=2890]
         self.assertTrue(cruise)
         self.assertTrue(all(v[1]>0 and v[2]<-80 and v[3]>0 for v in cruise))
-        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:102,3:148,4:118}))
-        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:149})):
+        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:102,3:170,4:120}))
+        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:171})):
             with self.assertRaises(ValueError):
                 position_packet({3:2850},speeds)
 

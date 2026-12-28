@@ -31,36 +31,43 @@ def integral(u):
 AMAX=(200.,150.,115.,210.,102.)
 JMAX=(855.,640.,500.,910.,440.)
 TJ=.30
-def jerk_ramp(u):
+def jerk_ramp(u, fraction=TJ):
     """Normalized speed and integral for jerk-up / constant-a / jerk-down.
     With a cruise and its mirrored braking ramp this gives seven phases.
     """
     if u<=0:return 0.,0.
     if u>=1:return 1.,u-.5
-    if u>1-TJ:
-        v,x=jerk_ramp(1-u)
+    if u>1-fraction:
+        v,x=jerk_ramp(1-u, fraction)
         return 1-v,u-.5+x
-    a=1/(1-TJ)
-    if u<TJ:
-        j=a/TJ
+    a=1/(1-fraction)
+    if u<fraction:
+        j=a/fraction
         return j*u*u/2,j*u**3/6
-    return a*(u-TJ/2),a*(u*u/2-TJ*u/2+TJ**2/6)
-def blend_windows(velocity,minimum,*,fixed_speeds=False):
+    return a*(u-fraction/2),a*(u*u/2-fraction*u/2+fraction**2/6)
+def blend_windows(velocity,minimum,*,fixed_speeds=False,adaptive=False):
     z=[0.]*5
     use_jerk=[]
     widths=[]
+    fractions=[]
     for n,(old,new) in enumerate(zip([z]+velocity,velocity+[z])):
         width=minimum
         edge=n in (0,len(velocity)) or any(v*w<0 for v,w in zip(old,new))
         use_jerk.append(edge)
         # Upper bounds on the derivatives of the chosen speed blend.
-        ca,cj=(1/(1-TJ),1/(TJ*(1-TJ))) if edge else (1.875,10/(3**.5))
-        for v,w,A,J in zip(old,new,AMAX,JMAX):
-            # Extending a short cruise reduces either speed independently.
-            dv=abs(w-v) if fixed_speeds else max(abs(v),abs(w),abs(w-v))
-            width=max(width,ca*dv/A,(cj*dv/J)**.5)
+        delta=[abs(w-v) if fixed_speeds else max(abs(v),abs(w),abs(w-v))
+               for v,w in zip(old,new)]
+        accel=max(d/a for d,a in zip(delta,AMAX))
+        jerk=max(d/j for d,j in zip(delta,JMAX))
+        fraction=TJ
+        if adaptive and edge and jerk:
+            # Balance the acceleration and jerk bounds for this velocity change.
+            fraction=min(.5,max(.10,jerk/(accel*accel+jerk)))
+        fractions.append(fraction)
+        ca,cj=(1/(1-fraction),1/(fraction*(1-fraction))) if edge else (1.875,10/(3**.5))
+        width=max(width,ca*accel,(cj*jerk)**.5)
         widths.append(width)
-    return widths,use_jerk
+    return widths,use_jerk,fractions
 class Curve:
     def __init__(self,start,waypoints,width=.76,limits=LIMITS,*,local_blends=False):
         guard(.5<=width<=1.2 and within(start),'curve source')
@@ -81,16 +88,16 @@ class Curve:
             self.points.append(pose[:])
             self.finish=pose[:]
         guard(self.velocity,'empty path')
-        widths,self.edges=blend_windows(self.velocity,width)
+        widths,self.edges,self.fractions=blend_windows(self.velocity,width,adaptive=local_blends)
         if local_blends:
             # First reserve room for the nominal ramps, then size each ramp
             # for the actual velocities after short segments were stretched.
-            trial,_=blend_windows(self.velocity,width,fixed_speeds=True)
+            trial,_,_=blend_windows(self.velocity,width,fixed_speeds=True,adaptive=True)
             spans=[max(t,(a+b)/2) for t,a,b in zip(durations,trial,trial[1:])]
             speeds=[[v*t/span for v in row] for row,t,span in zip(self.velocity,durations,spans)]
-            fitted,_=blend_windows(speeds,width,fixed_speeds=True)
+            fitted,_,fractions=blend_windows(speeds,width,fixed_speeds=True,adaptive=True)
             if all(t>=(a+b)/2 for t,a,b in zip(spans,fitted,fitted[1:])):
-                widths,durations=fitted,spans
+                widths,durations,self.fractions=fitted,spans,fractions
         self.width=max(widths)
         self.widths=widths if local_blends else [self.width]*len(widths)
         self.knots=[0.]
@@ -113,7 +120,7 @@ class Curve:
         u=(t-self.knots[k])/width
         a=self.velocity[k-1] if k else z
         b=self.velocity[k] if k<len(self.velocity) else z
-        if self.edges[k]:r,s=jerk_ramp(u)
+        if self.edges[k]:r,s=jerk_ramp(u,self.fractions[k])
         else:r,s=ramp(u),integral(u)
         p=[x+width*((u-.5)*v+(w-v)*s) for x,v,w in zip(self.points[k],a,b)]
         return p,[v+(w-v)*r for v,w in zip(a,b)]

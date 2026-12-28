@@ -181,7 +181,8 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold
             # Stream two-count spans at cruise. The drive interpolates them
             # at the path speed instead of restarting on each integer count.
             continue
-        target=old+max(-3,min(3,delta))
+        step=4 if fold_rise and k==2 and v*scale<-145 else 3
+        target=old+max(-step,min(step,delta))
         if old==target:
             continue
         # Catch up only a lagging internal reference. Loaded encoder offsets
