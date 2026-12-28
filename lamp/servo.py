@@ -84,7 +84,7 @@ class SceneSpeeds(dict):
 
 class FoldRiseSpeeds(SceneSpeeds):
     """Speed words for the monitored, coordinated ascent only."""
-    ceilings={2:98,3:108,4:104}
+    ceilings={2:102,3:134,4:118}
 
 
 def position_packet(changes,caps=None):

@@ -45,10 +45,12 @@ def jerk_ramp(u):
         j=a/TJ
         return j*u*u/2,j*u**3/6
     return a*(u-TJ/2),a*(u*u/2-TJ*u/2+TJ**2/6)
-def blend_clock(velocity,width):
+def blend_windows(velocity,minimum):
     z=[0.]*5
     use_jerk=[]
+    widths=[]
     for n,(old,new) in enumerate(zip([z]+velocity,velocity+[z])):
+        width=minimum
         edge=n in (0,len(velocity)) or any(v*w<0 for v,w in zip(old,new))
         use_jerk.append(edge)
         # Upper bounds on the derivatives of the chosen speed blend.
@@ -57,9 +59,10 @@ def blend_clock(velocity,width):
             # Extending a short cruise reduces either speed independently.
             dv=max(abs(v),abs(w),abs(w-v))
             width=max(width,ca*dv/A,(cj*dv/J)**.5)
-    return width,use_jerk
+        widths.append(width)
+    return widths,use_jerk
 class Curve:
-    def __init__(self,start,waypoints,width=.76,limits=LIMITS):
+    def __init__(self,start,waypoints,width=.76,limits=LIMITS,*,local_blends=False):
         guard(.5<=width<=1.2 and within(start),'curve source')
         guard(len(limits)==5 and all(isfinite(v) and v>0 for v in limits),'axis speed limits')
         self.width=width
@@ -76,26 +79,32 @@ class Curve:
             self.points.append(pose[:])
             self.finish=pose[:]
         guard(self.velocity,'empty path')
-        self.width,self.edges=blend_clock(self.velocity,width)
+        widths,self.edges=blend_windows(self.velocity,width)
+        self.width=max(widths)
+        self.widths=widths if local_blends else [self.width]*len(widths)
         self.knots=[0.]
         for i,(a,b) in enumerate(zip(self.points,self.points[1:])):
             delta=[y-x for x,y in zip(a,b)]
-            span=max(self.width,max(d/v if v else 0. for d,v in zip(delta,self.velocity[i])))
-            self.knots.append(self.knots[-1]+span)
+            left,right=self.widths[i:i+2]
+            # Centre each blend on its waypoint. Adjacent half windows must
+            # fit in the segment; any remaining time is constant velocity.
+            span=max((left+right)/2,max(d/v if v else 0. for d,v in zip(delta,self.velocity[i])))
+            self.knots.append(self.knots[-1]+span+(left-right)/2)
             self.velocity[i]=[d/span for d in delta]
-        self.duration=self.knots[-1]+self.width
+        self.duration=self.knots[-1]+self.widths[-1]
     def evaluate(self,t):
         guard(isfinite(t),'clock')
         k=bisect_right(self.knots,t)-1
         z=[0.]*5
         if k<0:return self.start[:],z
         if t>=self.duration:return self.finish[:],z
-        u=(t-self.knots[k])/self.width
+        width=self.widths[k]
+        u=(t-self.knots[k])/width
         a=self.velocity[k-1] if k else z
         b=self.velocity[k] if k<len(self.velocity) else z
         if self.edges[k]:r,s=jerk_ramp(u)
         else:r,s=ramp(u),integral(u)
-        p=[x+self.width*((u-.5)*v+(w-v)*s) for x,v,w in zip(self.points[k],a,b)]
+        p=[x+width*((u-.5)*v+(w-v)*s) for x,v,w in zip(self.points[k],a,b)]
         return p,[v+(w-v)*r for v,w in zip(a,b)]
     def sample(self,t):
         q=list(map(round,self.evaluate(t)[0]))

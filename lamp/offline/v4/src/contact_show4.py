@@ -209,14 +209,13 @@ def folded_look_curve():
     # would consume a full blend window and slow all three loaded joints.
     # Use a shorter shoulder counterstroke at liftoff. Start pitching the
     # head toward LOOK while the elbow is still opening on the last stroke.
-    points=[([2016,1128,3040,2718,2649],90),
-            ([2016,1012,2988,3030,2649],100),
-            ([2018,1170,2775,3220,2648],101),
-            ([2050,1150,2570,3120,2620],101),
-            ([2217,1260,2180,2920,2592],101),
-            ([2217,1350,2132,2804,2592],100),
-            (HIGH,100)]
-    return Curve(FOLD,points,limits=(68.,94.,101.,100.,32.))
+    points=[([2016,1102,3034,2748,2649],94),
+            ([2016,1020,2986,3026,2649],110),
+            ([2018,1168,2775,3198,2648],122),
+            ([2070,1172,2500,3080,2615],122),
+            ([2217,1355,2123,2784,2592],122),
+            (HIGH,110)]
+    return Curve(FOLD,points,limits=(68.,98.,122.,110.,32.),local_blends=True)
 
 
 def forearm_check(fd,capture,cancelled,record):

@@ -79,10 +79,29 @@ class ContactSceneTest(unittest.TestCase):
         cruise=[velocity for pose,velocity in samples if 2820<=pose[2]<=2890]
         self.assertTrue(cruise)
         self.assertTrue(all(v[1]>0 and v[2]<-80 and v[3]>0 for v in cruise))
-        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:98,3:108,4:104}))
-        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:109})):
+        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:102,3:134,4:118}))
+        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:135})):
             with self.assertRaises(ValueError):
                 position_packet({3:2850},speeds)
+
+    def test_fold_local_blends_preserve_motion_at_each_splice(self):
+        from contact_show4 import folded_look_curve
+        from trajectory4 import AMAX,JMAX
+        path=folded_look_curve()
+        self.assertLess(min(path.widths),max(path.widths))
+        dt=.004
+        prev_p=path.start
+        prev_v=prev_a=[0.]*5
+        for tick in range(1,int(path.duration/dt)+3):
+            p,v=path.evaluate(tick*dt)
+            a=[(y-x)/dt for x,y in zip(prev_v,v)]
+            for i in range(5):
+                self.assertLessEqual(abs(a[i]),AMAX[i]+1e-4)
+                self.assertLessEqual(abs(a[i]-prev_a[i])/dt,JMAX[i]+1e-4)
+                self.assertAlmostEqual((p[i]-prev_p[i])/dt,(prev_v[i]+v[i])/2,delta=.002)
+            prev_p,prev_v,prev_a=p,v,a
+        self.assertEqual(p,HIGH)
+        self.assertEqual(v,[0.]*5)
 
     def test_late_encoder_sample_only_refreshes_reverse_pan(self):
         arm=SimpleNamespace(pos=[2100])
