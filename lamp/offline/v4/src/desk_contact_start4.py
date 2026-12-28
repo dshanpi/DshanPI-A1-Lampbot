@@ -90,6 +90,13 @@ def run(fd, previous, record, resume):
         h=capture('return_resume')
         if held_scan_return(h):
             h=recenter_held_scan(fd,h,capture,cancelled,record)
+        else:
+            q=h['raw_goals']
+            for _ in range(12):
+                time.sleep(.10)
+                h=capture('return_resume_check')
+                guard(h['raw_goals']==q and min(h['volts'])>=5. and
+                      all(not r[1] and not r[5] for r in h['feedback']), 'return hold changed')
         return_with_support(fd,h,capture,cancelled,record)
         from trajectory4 import DESK,READ,diff
         final=capture('desk_arrival')

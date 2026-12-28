@@ -9,6 +9,39 @@ from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_return_relief_requires_current_trace_and_matching_readback(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from contact_show4 import recent_return_relief
+        before=[2121,1666,2119,3015,2592]
+        q=[2121,1666,2142,3015,2592]
+        p=[2123,1670,2163,3015,2598]
+        h=dict(raw_goals=q,ticks=p)
+        with TemporaryDirectory() as tmp, patch('lamp_arm.BASE',Path(tmp)):
+            folder=Path(tmp)/'offline/v4/records'
+            folder.mkdir(parents=True)
+            rows=[('relief_review',dict(raw_goals=before,ticks=[2122,1669,2175,3012,2598])),
+                  ('relieved_hold',h),('final_readback',h),('stopped',{})]
+            log=folder/'desk-contact-1.jsonl'
+            log.write_text(''.join(json.dumps(dict(stage=k,data=v))+'\n' for k,v in rows))
+            self.assertTrue(recent_return_relief(h))
+            self.assertFalse(recent_return_relief(dict(h,raw_goals=before)))
+            (folder/'desk-contact-2.jsonl').write_text('{"stage":"final_readback"}\n')
+            self.assertFalse(recent_return_relief(h))
+
+    def test_return_recognizes_held_first_leg(self):
+        from contact_show4 import on_supported_return,relieved_return
+        held=[2176,1563,2145,2809,2592]
+        self.assertTrue(on_supported_return(held))
+        held[2]-=35
+        self.assertFalse(on_supported_return(held))
+        q=[2143,1624,2151,2932,2592]
+        p=[2144,1630,2184,2928,2598]
+        self.assertTrue(relieved_return(dict(raw_goals=q,ticks=p)))
+        p[2]-=8
+        self.assertFalse(relieved_return(dict(raw_goals=q,ticks=p)))
+
     def test_immediate_voltage_review_preserves_three_spaced_raw_samples(self):
         from powerwatch4 import independent
         packets=[bytes([v,29,0,0,1]) for v in (47,52,51)]

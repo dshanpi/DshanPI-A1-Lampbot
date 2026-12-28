@@ -203,19 +203,15 @@ def fold_rise_check(fd,capture,cancelled,record,ascending):
 
 
 def folded_look_curve():
-    # Carry the elbow through the shoulder reversal without adding preload.
-    # Keep the wrist tucked until the forearm is up, then unwind into HIGH.
-    # Keep the elbow crossover inside a single cruise. Each extra knot
-    # would consume a full blend window and slow all three loaded joints.
-    # Use a shorter shoulder counterstroke at liftoff. Start pitching the
-    # head toward LOOK while the elbow is still opening on the last stroke.
-    points=[([2016,1102,3034,2748,2649],94),
-            ([2016,1020,2986,3026,2649],110),
-            ([2018,1168,2775,3198,2648],122),
-            ([2070,1172,2500,3080,2615],122),
-            ([2217,1355,2123,2784,2592],122),
-            (HIGH,110)]
-    return Curve(FOLD,points,limits=(68.,98.,122.,110.,32.),local_blends=True)
+    # Start unfolding the elbow during the clearance stroke. Carry wrist
+    # support through breakaway and unwind it over the remaining elbow travel.
+    points=[([2016,1080,3037,2760,2649],94),
+            ([2016,1050,2952,2944,2649],114),
+            ([2018,1168,2730,3124,2648],130),
+            ([2080,1295,2445,2910,2615],130),
+            ([2217,1432,2116,2710,2592],130),
+            (HIGH,114)]
+    return Curve(FOLD,points,limits=(68.,98.,130.,114.,32.),local_blends=True)
 
 
 def forearm_check(fd,capture,cancelled,record):
@@ -394,12 +390,69 @@ def pitch_comparison(fd,capture,cancelled,record):
     record('desk_verified',h)
 
 
+def return_support(source,elbow_fraction=.20):
+    support=[round(a+.64*(b-a)) for a,b in zip(source,READ)]
+    support[2]=round(source[2]+elbow_fraction*(READ[2]-source[2]))
+    return support
+
+
+def supported_reference(q,elbow_fraction=.20):
+    # The elbow travels less than the wrist on the first leg of the return.
+    support=return_support(HIGH,elbow_fraction)
+    a,b=(HIGH,support) if q[3]<support[3] else (support,READ)
+    u=(q[3]-a[3])/(b[3]-a[3])
+    if 0<=u<=1:
+        return [round(x+u*(y-x)) for x,y in zip(a,b)]
+
+
+def on_supported_return(q):
+    return any(ref is not None and diff(q,ref)<=4 for ref in
+               (supported_reference(q),supported_reference(q,.15)))
+
+
+def relieved_return(h):
+    q=h['raw_goals']
+    ref=supported_reference(q)
+    return (ref is not None and HIGH[3]<q[3]<return_support(HIGH)[3] and
+            all(abs(q[i]-ref[i])<=4 for i in (0,1,3,4)) and
+            1<=q[2]-ref[2]<=28 and abs(h['ticks'][2]-q[2]-33)<=2)
+
+
+def recent_return_relief(h):
+    import json
+    from lamp_arm import BASE
+    # The observer and the worker both check the last completed motion.
+    # The worker may already have created its own (still open) trace.
+    files=sorted((BASE/'offline/v4/records').glob('desk-contact-*.jsonl'),reverse=True)[:2]
+    for index,path in enumerate(files):
+        with path.open('rb') as f:
+            f.seek(0,2)
+            offset=max(0,f.tell()-16384)
+            f.seek(offset)
+            if offset:
+                f.readline()
+            rows=[json.loads(line) for line in f if line.endswith(b'\n')]
+        if index==0 and all(r['stage'] in ('return_resume','return_resume_check',
+                                          'voltage_review','voltage_confirmation') for r in rows):
+            continue
+        if [r['stage'] for r in rows[-4:]]!=['relief_review','relieved_hold','final_readback','stopped']:
+            return False
+        review,held=rows[-4]['data'],rows[-3]['data']
+        before=review['raw_goals']
+        expected=before[:]
+        expected[2]=review['ticks'][2]-33
+        return (on_supported_return(before) and 0<expected[2]-before[2]<=28 and
+                h['raw_goals']==held['raw_goals']==expected and diff(h['ticks'],held['ticks'])<=6)
+    return False
+
+
 def desk_return(h):
     from lamp_arm import within
     q,p=h['raw_goals'],h['ticks']
     fraction=max(0.,(q[3]-HIGH[3])/(READ[3]-HIGH[3]))
     expected=[round(a+(b-a)*fraction) for a,b in zip(HIGH,READ)]
-    guard(0<=fraction<1 and within(q) and within(p) and diff(q,expected)<=26 and
+    guard(0<=fraction<1 and within(q) and within(p) and
+          (diff(q,expected)<=26 or on_supported_return(q) or relieved_return(h) or recent_return_relief(h)) and
           h['actual_caps']==[1000]*5 and h['torque_on']==h['locked']==[1]*5 and
           diff(q,p)<=55 and not any(r[4] for r in h['feedback']),'outside demonstrated return')
     return Curve(q,[(READ,32)])
@@ -435,9 +488,21 @@ def return_with_support(fd,h,capture,cancelled,record):
     q=h['raw_goals']
     # Change the wrist and shoulder support geometry first. The elbow keeps
     # its holding bias as the loaded lamp approaches its desktop orientation.
-    support=[round(a+.64*(b-a)) for a,b in zip(q,READ)]
-    support[2]=round(q[2]+.20*(READ[2]-q[2]))
-    points=[(support,59),(READ,51)]
+    if relieved_return(h):
+        support=return_support(HIGH)
+        # Give the wrist its remaining support travel before asking the
+        # stationary elbow to break away again.
+        support[2]=q[2]-min(6,q[2]-support[2])
+    else:
+        # The same LOOK goal can settle with different static elbow offsets.
+        # For the larger offset, let the wrist travel farther before pickup.
+        elbow_fraction=.15 if h['ticks'][2]-q[2]>=20 else .20
+        support=return_support(HIGH if on_supported_return(q) else q,elbow_fraction)
+    if q[3]>=return_support(HIGH)[3]:
+        # Past the supporting waypoint, resume the remaining diagonal from rest.
+        points=[(READ,32)]
+    else:
+        points=[(support,59),(READ,51)]
     try:
         curve=Curve(q,points)
         coordinated(fd,h,capture,cancelled,record,curve,full=True,pickup=True,pickup_gap=59,rolling=True)
