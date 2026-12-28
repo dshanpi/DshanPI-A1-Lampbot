@@ -326,6 +326,10 @@ class WalkingPan(PanFollow):
         self.servo_filter.assist=(fresh and self.invalid_stamp<=self.stamp and self.remaining>.8)
         if fresh:
             v=self.world_rate+.18*self.world_acceleration
+            if self.world_rate*self.world_acceleration<0.:
+                # During braking, account for velocity-observer lag before
+                # the acceleration-limited base reaches the turning point.
+                v+=clamp(.13*self.world_acceleration,-12.,12.)
             feed=math.copysign(max(0.,abs(v)-3.),v)
             target=self.world+feed*min(.23,self.last-self.stamp+.10)
             # Friction take-up changes the motor setpoint before the person

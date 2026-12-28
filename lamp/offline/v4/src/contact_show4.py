@@ -408,8 +408,8 @@ class FromLook(Show):
                 # A wide sweep takes several frames to unload. Ease out of
                 # the old direction while the face is still approaching its
                 # extremum, instead of reversing a full preload in one step.
-                anticipated=self.subject_pitch_rate+.32*max(-70.,min(70.,self.subject_pitch_accel))
-                end=bias*math.tanh(anticipated/10.)
+                anticipated=self.subject_pitch_rate+.40*max(-70.,min(70.,self.subject_pitch_accel))
+                end=bias*math.tanh(anticipated/4.5)
             else:
                 end=math.copysign(bias,predicted)
             sign=math.copysign(1.,end)
@@ -451,9 +451,16 @@ class FromLook(Show):
                 # planner. Feeding every shaft breakaway back into the planner
                 # at full gain made it brake, then restart, during one sweep.
                 nominal=self.neutral[3]+self.face_offset
-                projected=self.filtered_pitch+self.subject_pitch_rate*min(.22,age+.14)
+                rate=self.subject_pitch_rate
+                horizon=min(.22,age+.14)
+                if self.pitch_rate_peak>=9. and self.cue_path is None:
+                    # The observer's velocity lags a braking face. Estimate
+                    # its current speed before using it as feedforward.
+                    rate+=max(-16.,min(16.,.21*self.subject_pitch_accel))
+                    horizon=min(.18,age+.075)
+                projected=self.filtered_pitch+rate*horizon
                 trim=max(-6.,min(6.,.55*(nominal-shaft)))
-                demand=self.subject_pitch_rate+2.8*(projected-nominal)+trim
+                demand=rate+2.8*(projected-nominal)+trim
                 # A slow moving face used to fall in the same deadband as a
                 # stationary one. Preserve feedforward through slow sweeps
                 # and park only after recent observed motion has also settled.
