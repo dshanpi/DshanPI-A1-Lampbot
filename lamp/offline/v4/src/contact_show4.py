@@ -207,14 +207,16 @@ def folded_look_curve():
     # Keep the wrist tucked until the forearm is up, then unwind into HIGH.
     # Keep the elbow crossover inside a single cruise. Each extra knot
     # would consume a full blend window and slow all three loaded joints.
-    points=[([2016,1280,3020,2600,2649],82),
-            ([2016,1005,2988,3030,2649],96),
-            ([2018,1170,2775,3220,2648],94),
-            ([2050,1150,2570,3120,2620],94),
-            ([2217,1220,2175,3140,2592],94),
-            ([2217,1300,2135,3050,2592],86),
-            (HIGH,96)]
-    return Curve(FOLD,points,limits=(68.,90.,94.,96.,32.))
+    # Use a shorter shoulder counterstroke at liftoff. Start pitching the
+    # head toward LOOK while the elbow is still opening on the last stroke.
+    points=[([2016,1128,3040,2718,2649],90),
+            ([2016,1012,2988,3030,2649],100),
+            ([2018,1170,2775,3220,2648],101),
+            ([2050,1150,2570,3120,2620],101),
+            ([2217,1260,2180,2920,2592],101),
+            ([2217,1350,2132,2804,2592],100),
+            (HIGH,100)]
+    return Curve(FOLD,points,limits=(68.,94.,101.,100.,32.))
 
 
 def forearm_check(fd,capture,cancelled,record):

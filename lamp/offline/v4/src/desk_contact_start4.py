@@ -53,7 +53,9 @@ def run(fd, previous, record, resume):
         low = [i for i,v in zip(IDS,h['volts']) if v < 4.9]
         if low:
             guard(len(low)==1 and low[0] in (4,5), 'voltage outside wrist review')
-            rows = independent(fd,low[0])
+            # During fold-rise, start the independent check on the held goal
+            # right away. Keep the same three reads and spacing between reads.
+            rows = independent(fd,low[0],immediate=True) if resume==21 else independent(fd,low[0])
             record('voltage_review', {'id':low[0],'samples':rows})
             guard(all(5 <= v <= 5.9 and not alarm for v,_,alarm,_ in rows), 'persistent wrist voltage or alarm')
             h = sample(fd, capture_wrist5=True)

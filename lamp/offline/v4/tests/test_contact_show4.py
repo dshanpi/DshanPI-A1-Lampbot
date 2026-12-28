@@ -9,6 +9,14 @@ from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_immediate_voltage_review_preserves_three_spaced_raw_samples(self):
+        from powerwatch4 import independent
+        packets=[bytes([v,29,0,0,1]) for v in (47,52,51)]
+        with patch('powerwatch4.read_exact',side_effect=packets) as read, patch('powerwatch4.time.sleep') as sleep:
+            self.assertEqual(independent(None,5,immediate=True),[[4.7,29,0,1],[5.2,29,0,1],[5.1,29,0,1]])
+            self.assertEqual([c.args for c in sleep.call_args_list],[(.025,),(.025,)])
+            self.assertEqual([c.args for c in read.call_args_list],[(None,5,62,5)]*3)
+
     def test_return_retries_only_from_unchanged_look(self):
         from contact_show4 import return_from_look
         held=dict(ticks=LOOK[:],raw_goals=HIGH[:],torque_on=[1]*5,

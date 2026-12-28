@@ -43,10 +43,11 @@ def sample(fd, *, capture_wrist5=False):
     if capture_wrist5:
         result['wrist5_payload']=frames[4].hex()
     return result
-def independent(fd,i):
+def independent(fd,i,*,immediate=False):
     values=[]
-    for _ in range(3):
-        time.sleep(.025)
+    for n in range(3):
+        if n or not immediate:
+            time.sleep(.025)
         try:d=read_exact(fd,i,62,5)
         except OSError as exc:
             raise OSError(f'{exc}, completed [V,°C,status,moving]={values}') from exc
