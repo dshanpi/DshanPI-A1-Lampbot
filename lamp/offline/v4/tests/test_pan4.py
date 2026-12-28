@@ -34,6 +34,23 @@ class TestPan(unittest.TestCase):
                 self.assertLessEqual(abs(q-(2100+i*.48*direction)),6.5)
                 a.goal[0]=q
 
+    def test_reverse_crawl_preserves_float_path_and_parks_on_loss(self):
+        # Even a lagging encoder cannot push the goal far enough from the
+        # fractional path to trigger a rebase in the online follower.
+        for bias in (-6,0,6):
+            a=SimpleNamespace(goal=[2100],pos=[2100],feedback=[[2100]],hold=False)
+            filt=TravelPan()
+            for tick in range(150):
+                path=2100-tick*.24
+                a.pos[0]=round(path)+bias
+                a.feedback[0][0]=a.goal[0]
+                goal=filt.step(a,1+tick*.02,path)
+                self.assertLessEqual(abs(goal-a.goal[0]),2)
+                self.assertLessEqual(abs(goal-path),6)
+                a.goal[0]=goal
+            for tick in range(150,180):
+                self.assertEqual(filt.step(a,1+tick*.02,path),a.goal[0])
+
     def trace(self, start=2080, direction=1, damping=False, mode='edge', seconds=7):
         a = SimpleNamespace(goal=[start], pos=[start], feedback=[[start]],
                             hold=False, pan_acc=20 if damping else 0)

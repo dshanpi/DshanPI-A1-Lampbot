@@ -7,9 +7,9 @@ from lamp_arm import Arm, guard, load, pack, store
 from light_program import select
 from powerwatch4 import IDS, sample
 from pan_damping import PanCompliance
-from pan4 import TravelPan
+from pan4 import TravelPan, reverse_crawl_blend
 from scene4 import Show
-from servo import SceneSpeeds, read, request, sync_positions
+from servo import SceneSpeeds, read, request, sync_positions, word
 from start4 import dispatch
 from trajectory4 import CAPS, Curve, DESK, HIGH, LEFT, LOOK, READ, RIGHT, diff
 from witness4 import WitnessArm, WitnessSession
@@ -21,7 +21,7 @@ def look_entry(h):
           all(not r[4] and not r[5] for r in h['feedback']), 'look trim entry')
 
 
-def pan_speed_word(velocity,goal,reference,target):
+def pan_speed_word(velocity,goal,reference,target,*,shaft_feedback=True):
     direction=1 if target>goal else -1
     lag=max(0,direction*(goal-reference))
     speed=abs(velocity)
@@ -32,8 +32,28 @@ def pan_speed_word(velocity,goal,reference,target):
         crawl=max(6.,speed+min(8.,2.*max(0,lag-3)))
         return min(CAPS[1],round(crawl+(CAPS[1]-crawl)*blend*blend*(3.-2.*blend)))
     if speed<=32:
-        return min(CAPS[1],max(6,round(speed+4*max(0,lag-3))))
+        crawl=min(CAPS[1],max(6,round(speed+4*max(0,lag-3))))
+        if shaft_feedback and velocity<0:
+            blend=reverse_crawl_blend(velocity)
+            return round(crawl+blend*(78-crawl))
+        return crawl
     return min(CAPS[1],max(8,round(1.12*speed+5*lag+3)))
+
+
+def sample_crawl_position(fd,arm,velocity):
+    arm.crawl_position=None
+    if not -18.<=velocity<=-3.:
+        return
+    # The primary snapshot reads ID 1 first. Refresh only its encoder after
+    # the other four replies so a breakaway is visible before this write.
+    try:
+        raw=read(fd,1,56,2)
+    except OSError:
+        return
+    if raw and len(raw)==2:
+        position=word(raw)
+        if abs(position-arm.pos[0])<=6:
+            arm.crawl_position=position
 
 
 @contextmanager
@@ -123,7 +143,16 @@ def at_desk(h,pan_allowance=0):
           'verified desktop position required')
 
 
-def pan_comparison(fd,capture,cancelled,record):
+class PreviousReversePan(TravelPan):
+    """Negative crawl command shipped in 2bed1fd, for the paired bench test."""
+    def reverse_crawl(self,a,path,speed):
+        old=a.goal[0]
+        lead=max(-5.,min(5.,.30*speed))
+        lead=max(-6.,min(0.,lead+.16*(speed-self.rate)))
+        return max(RIGHT,old-2) if old-round(path+lead)>=2 else old
+
+
+def pan_comparison(fd,capture,cancelled,record,reverse=False):
     h=capture('pan_check_entry')
     at_desk(h,75)
     if h['raw_goals']!=READ:
@@ -131,10 +160,9 @@ def pan_comparison(fd,capture,cancelled,record):
         coordinated(fd,h,capture,cancelled,record,Curve(h['raw_goals'],[(READ,24)]),full=True,rolling=True)
         h=capture('pan_check_center')
     at_desk(h)
-    path=Curve(READ,[([READ[0]+d,*READ[1:]],v) for d,v in
-                     ((36,12),(0,12),(72,24),(0,24),(-72,48),(0,48))])
-    def run(label,tuned):
-        filt=TravelPan() if tuned else PanCompliance()
+    knots=((36,24),(-36,12),(0,24)) if reverse else ((36,12),(0,12),(72,24),(0,24),(-72,48),(0,48))
+    path=Curve(READ,[([READ[0]+d,*READ[1:]],v) for d,v in knots])
+    def run(label,tuned,filt):
         goal=READ[:]
         clock=0.
         last=time.monotonic()
@@ -152,12 +180,17 @@ def pan_comparison(fd,capture,cancelled,record):
             record(label+'_sample',dict(clock=clock,velocity=velocity[0],nominal=pose[0],
                                          actual=h['ticks'][0],target=goal[0]))
             arm=SimpleNamespace(goal=goal,pos=h['ticks'],feedback=h['feedback'],hold=False)
+            if tuned and not isinstance(filt,PreviousReversePan):
+                sample_crawl_position(fd,arm,velocity[0])
             dest=filt.step(arm,t,pose[0] if tuned else round(pose[0]))
             if clock>=path.duration:dest=READ[0]
             dest=goal[0]+max(-3,min(3,dest-goal[0]))
             guard(abs(dest-READ[0])<=75,'pan comparison range')
             if dest!=goal[0]:
-                word=pan_speed_word(velocity[0],goal[0],h['feedback'][0][0],dest) if tuned else CAPS[1]
+                word=CAPS[1]
+                if tuned:
+                    word=pan_speed_word(velocity[0],goal[0],h['feedback'][0][0],dest,
+                                        shaft_feedback=not isinstance(filt,PreviousReversePan))
                 cancelled()
                 sync_positions(fd,{1:dest},SceneSpeeds({1:word}))
                 goal[0]=dest
@@ -167,10 +200,16 @@ def pan_comparison(fd,capture,cancelled,record):
             guard(clock<path.duration+2,'pan comparison settle')
             time.sleep(max(.001,t+.020-time.monotonic()))
         at_desk(h)
-    for trial in (1,2):
-        run('pan_ref_'+str(trial),False)
+    if reverse:
         with pan_acceleration(fd,cancelled,record):
-            run('pan_new_'+str(trial),True)
+            for index,new in enumerate((False,True,True,False,True,False,False,True),1):
+                mode='new' if new else 'ref'
+                run(f'reverse_{index}_{mode}',True,TravelPan() if new else PreviousReversePan())
+    else:
+        for trial in (1,2):
+            run('pan_ref_'+str(trial),False,PanCompliance())
+            with pan_acceleration(fd,cancelled,record):
+                run('pan_new_'+str(trial),True,TravelPan())
     h=capture('pan_check_arrived')
     at_desk(h)
     record('desk_verified',h)
@@ -349,6 +388,13 @@ def run_scene(fd,h,previous,capture,cancelled,record):
         cancelled()
         return claim
     def target():
+        show=scene.show
+        velocity=0.
+        if scene.c.phase=='notice':
+            velocity=show.follow.velocity
+        elif scene.c.phase in ('scan','front') and show.path:
+            velocity=show.path.evaluate(show.elapsed)[1][0]*show.scale
+        sample_crawl_position(fd,scene.c.a,velocity)
         if scene.c.phase not in ('look','scan','notice'):
             return {}
         frame=load('target.json')

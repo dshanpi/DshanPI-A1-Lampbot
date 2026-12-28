@@ -6,8 +6,36 @@ from lamp_arm import clamp
 from pan_damping import PanCompliance
 
 
+def reverse_crawl_blend(velocity):
+    speed=-velocity
+    return clamp(min((speed-3.)/5.,(18.-speed)/4.),0.,1.)
+
+
 class TravelPan(PanCompliance):
     """Retain the floating path and advance the servo reference in travel direction."""
+    def reset(self):
+        super().reset()
+        self.crawl_tick=None
+
+    def reverse_crawl(self,a,path,speed):
+        # Compensate breakaway at the measured shaft. As velocity picks up,
+        # let the position error shrink instead of storing another burst.
+        latest=getattr(a,'crawl_position',None)
+        pos=a.pos[0] if latest is None else latest
+        old=a.goal[0]
+        rate=self.rate+clamp(16.*(pos-a.pos[0]),-24.,24.)
+        if pos!=self.crawl_tick:
+            self.crawl_tick=pos
+            self.tick_time=self.stamp
+        # Build preload over one expected encoder count. Once the shaft
+        # moves, ease the periodic correction and damp its measured speed.
+        due=clamp((self.stamp-self.tick_time)*abs(speed),0.,1.)
+        pulse=(1.+1.4*due)*reverse_crawl_blend(speed)*math.sin(self.stamp*math.tau*9.)
+        effort=1.55+4.65*due+.65*(pos-path)+.18*min(0.,rate-speed)
+        target=pos-clamp(effort-pulse,-2.4,7.)
+        target=round(clamp(target,path-5.5,path+2.))
+        return clamp(clamp(target,old-2,old+2),RIGHT,LEFT)
+
     def step(self,a,t,path):
         prior=self.path
         stamp=self.stamp
@@ -16,31 +44,30 @@ class TravelPan(PanCompliance):
         q=super().step(a,t,path)
         if prior is None or stamp is None or not .010<=t-stamp<=.040:
             self.rate=0.
+            self.crawl_tick=None
             return q
         delta=path-prior
         if abs(delta)<.03:
             old=a.goal[0]
+            self.crawl_tick=None
             if delta==0:return old
             return clamp(q,old,old+1) if delta>0 else clamp(q,old-1,old)
         # The drive needs a target ahead of its moving internal reference.
-        # Bound the lead and never reverse the command to apply damping.
+        # Bound the lead in encoder counts in both directions.
         speed=delta/(t-stamp)
         dt=t-stamp
         previous_rate=getattr(self,'rate',0.)
         self.rate=previous_rate+(a.pos[0]-prior_pos-previous_rate*dt)/(.070+dt)
-        if 3.<=abs(speed)<=18.:
+        if -18.<=speed<=-3.:
+            return self.reverse_crawl(a,path,speed)
+        self.crawl_tick=None
+        if 3.<=speed<=18.:
             # Stream pairs of counts at the planned motor speed. The
             # reference stays ahead between packets, including at 12/s.
             old=a.goal[0]
             lead=clamp(.30*speed,-5.,5.)
-            if speed<0:
-                # Feed encoder velocity back into the lead. A fast release
-                # after static friction reduces the next commanded advance.
-                lead=clamp(lead+.16*(speed-self.rate),-6.,0.)
             dest=round(path+lead)
-            advance=(dest-old)*(1 if speed>0 else -1)
-            if advance<2:return old
-            return clamp(old+(2 if speed>0 else -2),RIGHT,LEFT)
+            return min(old+2,LEFT) if dest-old>=2 else old
         if speed>0:
             return clamp(q,a.goal[0],min(LEFT,a.goal[0]+2))
         lead=clamp(.085*speed,-2.5,2.5)

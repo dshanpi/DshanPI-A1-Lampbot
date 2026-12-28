@@ -2,13 +2,26 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from contact_show4 import FromLook, at_desk, daily_start, held_scan_return, pan_acceleration, pan_speed_word
+from contact_show4 import FromLook, at_desk, daily_start, held_scan_return, pan_acceleration, pan_speed_word, sample_crawl_position
 from contact_rise4 import rolling_packet
 from simulate import Arm, image
 from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_late_encoder_sample_only_refreshes_reverse_pan(self):
+        arm=SimpleNamespace(pos=[2100])
+        with patch('contact_show4.read',return_value=(2099).to_bytes(2,'little')) as reader:
+            sample_crawl_position(None,arm,12)
+            reader.assert_not_called()
+            sample_crawl_position(None,arm,-12)
+            reader.assert_called_once_with(None,1,56,2)
+            self.assertEqual(arm.crawl_position,2099)
+            reader.return_value=(2120).to_bytes(2,'little')
+            sample_crawl_position(None,arm,-12)
+            self.assertIsNone(arm.crawl_position)
+            self.assertEqual(arm.pos,[2100])
+
     def test_positive_crawl_blends_into_cruise(self):
         words=[pan_speed_word(v,2100,2100,2101) for v in range(1,41)]
         self.assertEqual(words,sorted(words))

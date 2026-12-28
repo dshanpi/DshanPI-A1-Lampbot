@@ -16,9 +16,9 @@ from contact_rise4 import (clearance, raised_arc, to_look, central_arc, support_
 
 PLANNERS = {2:clearance, 3:raised_arc, 4:to_look, 5:central_arc, 6:support_transfer,
             8:supported_pickup, 9:shoulder_led_lift, 10:pitch_rebalance, 11:balanced_lift}
-LOADED = {4,5,6,8,9,10,11,12,13,14,15,16,17}
+LOADED = {4,5,6,8,9,10,11,12,13,14,15,16,17,18}
 FLAGS = ('--launch', '--continue-lift', '--coordinated', '--raised-arc', '--to-look',
-         '--central-arc', '--support-transfer', '--relieve', '--supported-pickup', '--shoulder-led', '--pitch-rebalance', '--balanced-lift', '--show-from-look', '--resume-show', '--finish-desk', '--desk-demo','--pan-smooth-check','--pitch-smooth-check')
+         '--central-arc', '--support-transfer', '--relieve', '--supported-pickup', '--shoulder-led', '--pitch-rebalance', '--balanced-lift', '--show-from-look', '--resume-show', '--finish-desk', '--desk-demo','--pan-smooth-check','--pitch-smooth-check','--reverse-crawl-check')
 
 
 def departure(start):
@@ -66,10 +66,10 @@ def run(fd, previous, record, resume):
               'current or drive limit')
         return h
 
-    if resume in (16,17):
+    if resume in (16,17,18):
         from contact_show4 import pan_comparison,pitch_comparison
-        check=pan_comparison if resume==16 else pitch_comparison
-        check(fd,capture,cancelled,record)
+        if resume==17:pitch_comparison(fd,capture,cancelled,record)
+        else:pan_comparison(fd,capture,cancelled,record,reverse=resume==18)
         return
     if resume==15:
         from contact_show4 import daily
@@ -190,9 +190,9 @@ def launch(resume):
         guard(h.get('controller')=='cold-observer4' and h.get('feedback_valid') and
               (resume or off_feedback(h))
               and 0 <= time.time()-h['at'] < 1.5 and h['session']==previous['session'], 'passive handoff')
-        if resume in (16,17):
+        if resume in (16,17,18):
             from contact_show4 import at_desk
-            at_desk(h,75 if resume==16 else 0)
+            at_desk(h,0 if resume==17 else 75)
         elif resume==15:
             from contact_show4 import daily_start
             daily_start(h)
