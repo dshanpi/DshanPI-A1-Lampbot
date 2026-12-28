@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
+from follow_metrics4 import face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -31,6 +31,20 @@ class TrackingRippleTest(unittest.TestCase):
                 result=short_sweep_tracking_error(p)
                 self.assertAlmostEqual(result['sampled_s'],.20)
                 self.assertEqual(result['centered_rms_ticks']>0.,delayed)
+
+    def test_face_sweep_uses_distinct_camera_frames_and_both_encoder_endpoints(self):
+        frames=[(0.,0,50,50),(21.,1,50,48),(21.02,1,50,48),(22.,2,60,63)]
+        with TemporaryDirectory() as directory:
+            p=Path(directory)/'walk.jsonl'
+            rows=[]
+            for t,stamp,target,actual in frames:
+                bearing=dict(stamp=stamp,pan_ticks=target,pitch_ticks=2*target,measured_ticks=[actual,2*actual])
+                rows.append(dict(stage='notice',at=t,data=dict(tracking_input='generated_moving_face',face_bearing=bearing)))
+            p.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+            result=face_sweep_accuracy(p)
+            self.assertEqual(result['base'],dict(frames=2,rms_ticks=2.55,target_span=10,
+                                                 encoder_span=15,beyond_low=2,beyond_high=3))
+            self.assertEqual(result['wrist']['encoder_span'],30)
 
     def test_review_gap_includes_the_initial_blocking_read(self):
         samples = [(0., 'notice')] + [(2+i*.02, 'notice') for i in range(21)]

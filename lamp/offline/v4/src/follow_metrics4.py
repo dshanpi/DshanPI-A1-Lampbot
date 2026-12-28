@@ -483,6 +483,36 @@ def short_sweep_tracking_error(path):
     return dict(sampled_s=round(seconds,2),centered_rms_ticks=round(max(0.,variance)**.5,2))
 
 
+def face_sweep_accuracy(path):
+    """Camera-frame angular error and measured excursion on the walking/squatting route."""
+    samples={'base':[], 'wrist':[]}
+    first=last_stamp=None
+    for row in iter_follow_rows(path):
+        t=row['at']
+        if first is None:
+            first=t
+        if t-first>49.:
+            break
+        d=row['data']
+        bearing=d.get('face_bearing') or {}
+        stamp=bearing.get('stamp')
+        if (t-first<20. or d.get('tracking_input')!='generated_moving_face'
+                or row['stage']!='notice' or d.get('head_cue') or stamp is None or stamp==last_stamp):
+            continue
+        last_stamp=stamp
+        for j,(axis,key) in enumerate((('base','pan_ticks'),('wrist','pitch_ticks'))):
+            samples[axis].append((bearing[key],bearing['measured_ticks'][j]))
+    result={}
+    for axis,pairs in samples.items():
+        if not pairs:
+            continue
+        targets,actual=zip(*pairs)
+        result[axis]=dict(frames=len(pairs),rms_ticks=round(mean((x-y)**2 for x,y in pairs)**.5,2),
+                          target_span=max(targets)-min(targets),encoder_span=max(actual)-min(actual),
+                          beyond_low=min(targets)-min(actual),beyond_high=max(actual)-max(targets))
+    return result
+
+
 def wrist_turns(path):
     """Time from a three-count command reversal to three counts of shaft travel."""
     direction=0
@@ -525,6 +555,9 @@ if __name__ == '__main__':
         print(log.name, json.dumps(measure(log)))
         if args.wrist:
             print('wrist',json.dumps(wrist_motion(log)))
+            accuracy=face_sweep_accuracy(log)
+            if accuracy:
+                print('face_sweep_accuracy',json.dumps(accuracy))
             print('ripple',json.dumps(tracking_ripple(log)))
             print('inclusive',json.dumps(inclusive_pauses(log)))
             print('wrist_turns',json.dumps(wrist_turns(log)))
