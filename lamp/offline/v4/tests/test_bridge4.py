@@ -145,6 +145,56 @@ class Adapter(unittest.TestCase):
         self.assertEqual(a.goal,held)
         self.assertEqual(a.commands,[])
 
+    def test_tracking_review_keeps_two_spacings_and_all_three_replies(self):
+        from unittest.mock import patch
+        for confirming in (False,True):
+            c,key=owner()
+            a=c.a
+            a.fd=None
+            t=[.100]
+            session=Session(c,key,clock=lambda:t[0])
+            c.phase='notice'
+            session.show.immediate_tracking_review=True
+            session.show.confirm=confirming
+            raw=bytearray(31)
+            raw[0],raw[22],raw[23]=1,48,24
+            for offset in (2,16,27):
+                raw[offset:offset+2]=a.goal[4].to_bytes(2,'little')
+            def delay(dt):
+                t[0]+=dt
+            with patch('bridge4.time.sleep',side_effect=delay):
+                event=session.wrist_review(5,raw,.098,lambda *_:bytes((52,24,0,0,0)),lambda:None)
+            self.assertEqual([r[0] for r in event['samples']],
+                             [27,52,77] if confirming else [2,27,52])
+            self.assertEqual(len(event['short_frames']),3)
+            self.assertEqual(a.commands,[])
+
+    def test_held_snapshot_keeps_live_driver_state_and_rejects_changed_goal_or_alarm(self):
+        from unittest.mock import patch
+        c,k=owner()
+        a=c.a
+        a.update()
+        a.fd=None
+        session=Session(c,k,clock=lambda:0.)
+        data=dict(raw_goals=a.goal[:],locked=[1]*5,torque_on=[1]*5,
+                  actual_caps=a.active_caps[:],feedback=[r[:] for r in a.feedback],
+                  ticks=a.pos[:],temps=a.temp[:],volts=a.volts[:],load=a.current_load[:])
+        a.expected={1:b'pending'}
+        scans=[]
+        with patch('bridge4.sample',return_value=data):
+            self.assertIs(session.scan_held_axes(a.goal[:],lambda:None,scans),data)
+            self.assertEqual(a.expected,{1:b'pending'})
+            data['raw_goals'][0]+=1
+            with self.assertRaisesRegex(RuntimeError,'changed joint'):
+                session.scan_held_axes(a.goal[:],lambda:None,scans)
+            data['raw_goals']=a.goal[:]
+            data['feedback'][4][4]=1
+            with self.assertRaisesRegex(RuntimeError,'joint alarm'):
+                session.scan_held_axes(a.goal[:],lambda:None,scans)
+        self.assertEqual(len(scans),3)
+        self.assertEqual(a.feedback[4][4],0)
+        self.assertEqual(a.commands,[])
+
     def test_wrong_request(self):
         c,k=owner()
         with self.assertRaises(RuntimeError):Session(c,k,clock=lambda:3.)

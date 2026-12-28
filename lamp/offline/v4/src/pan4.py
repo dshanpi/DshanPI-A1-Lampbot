@@ -325,12 +325,17 @@ class WalkingPan(PanFollow):
                self.hit_count>=3 and hasattr(self,'world'))
         self.servo_filter.assist=(fresh and self.invalid_stamp<=self.stamp and self.remaining>.8)
         if fresh:
-            v=self.world_rate+.28*self.world_acceleration
-            feed=math.copysign(max(0.,abs(v)-6.),v)
+            v=self.world_rate+.18*self.world_acceleration
+            feed=math.copysign(max(0.,abs(v)-3.),v)
             target=self.world+feed*min(.23,self.last-self.stamp+.10)
-            # Account for the part of the move already sent to the drive.
-            # Chasing the encoder alone adds another kick on reversals.
-            e=target-.5*(a.pos[0]+a.goal[0])
+            # Friction take-up changes the motor setpoint before the person
+            # changes direction. Close the outer loop on the continuous path
+            # so it does not brake in response to its own breakaway correction.
+            path=self.servo_filter.path
+            if path is None or abs(path-a.goal[0])>self.servo_filter.path_window:
+                path=a.goal[0]
+            trim=clamp(.40*(path-a.pos[0]),-4.,4.)
+            e=target-path+trim
             # Add subject speed to the position correction so a person
             # crossing the centre does not cause a stop and restart.
             desired=feed+2.25*e

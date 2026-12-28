@@ -101,7 +101,9 @@ def temporary_setting(fd,record,axis,reg,stock,update,event,*,intermediate=None,
             observed=read(fd,axis,reg,len(stock))
             guard(observed in (original,intermediate),event+' intermediate readback')
             record(event+'_intermediate',dict(axis=axis,setting=observed.hex()))
-            settle()
+            selected=settle()
+            if selected is not None:
+                update=selected
         request(fd,axis,3,[reg,*update])
         actual=read(fd,axis,reg,len(stock))
         guard(actual in (original,update+stock[len(update):]),event+' readback')
@@ -122,7 +124,7 @@ def temporary_setting(fd,record,axis,reg,stock,update,event,*,intermediate=None,
 
 
 def pan_start_force(fd,record):
-    return temporary_setting(fd,record,1,24,bytes((16,0)),bytes((56,)),'pan_start_force')
+    return temporary_setting(fd,record,1,24,bytes((16,0)),bytes((44,)),'pan_start_force')
 
 
 @contextmanager
@@ -130,8 +132,8 @@ def tracking_gains(fd,record,settle):
     # Position P, D and I occupy registers 21..23. A smaller position
     # error can now overcome static friction after a direction change.
     stock=bytes((32,32,0))
-    with temporary_setting(fd,record,1,21,stock,bytes((24,38)),'pan_position_pd'), \
-         temporary_setting(fd,record,4,21,stock,bytes((54,44,1)),'pitch_tracking_pid',intermediate=bytes((44,40,0)),settle=settle):
+    with temporary_setting(fd,record,1,21,stock,bytes((28,42)),'pan_position_pd'), \
+         temporary_setting(fd,record,4,21,stock,bytes((62,50,2)),'pitch_tracking_pid',intermediate=bytes((48,42,0)),settle=settle):
         yield
 
 
@@ -154,6 +156,8 @@ def face_bearing(point,pitch_ticks):
 class FromLook(Show):
     # The drive brakes on stale frames at 0.42 s. Keep a short-lived visual
     # association while stationary so one occlusion need not restart a greeting.
+    immediate_tracking_review=True
+    overlap_tracking_scans=True
     reacquire_after=1.10
     look_dwell=5.
 
@@ -199,10 +203,13 @@ class FromLook(Show):
             predicted=self.filtered_pitch+self.subject_pitch_rate*elapsed
             residual=target-predicted
             self.filtered_pitch=predicted+(1.-pole*pole)*residual
-            self.subject_pitch_rate=max(-70.,min(70.,self.subject_pitch_rate+(1.-pole)**2*residual/elapsed))
+            old_rate=self.subject_pitch_rate
+            self.subject_pitch_rate=max(-70.,min(70.,old_rate+(1.-pole)**2*residual/elapsed))
+            slope=max(-125.,min(125.,(self.subject_pitch_rate-old_rate)/elapsed))
+            self.subject_pitch_accel+=elapsed/(.20+elapsed)*(slope-self.subject_pitch_accel)
         else:
             self.filtered_pitch=target
-            self.subject_pitch_rate=0.
+            self.subject_pitch_rate=self.subject_pitch_accel=0.
         self.face_solution=dict(yaw_deg=round(math.degrees(yaw),3),
                                 pitch_deg=round(math.degrees(tilt),3),
                                 pan_ticks=round(pan+yaw/RAD_PER_TICK),
@@ -261,9 +268,12 @@ class FromLook(Show):
         self.neutral=self.a.goal[:]
         self.face_offset=0.
         self.pitch_lead=0.
+        self.pitch_lead_rate=0.
+        self.pitch_shaft=self.a.pos[3]
+        self.pitch_shaft_rate=0.
         self.face_speed=0.
         self.face_acceleration=0.
-        self.subject_pitch_rate=0.
+        self.subject_pitch_rate=self.subject_pitch_accel=0.
         self.filtered_pitch=self.a.pos[3]
         self.face_error=None
         self.face_stamp=-1.
@@ -282,6 +292,7 @@ class FromLook(Show):
         self.last_greeting=t
         self.start_cue('stretch',t)
         self.scan_damping=TravelPan()
+        self.last_clean_pitch=self.last_extended_pitch=-math.inf
         self.scan_review_period=.020
         self.phase('waking',t)
         self.c.wake_at=t
@@ -366,19 +377,65 @@ class FromLook(Show):
             self.start_cue(name,t,side)
             self.played.add(name)
 
+    def update_pitch_lead(self,dt,age,demand):
+        # The friction offset depends on direction, not on how slowly
+        # the subject moves. A critically damped transition avoids a
+        # velocity step as the seven-count directional bias changes sides.
+        predicted=self.face_speed+.12*self.face_acceleration
+        # When the world bearing is turning and the planned sweep is
+        # already braking, unload the old flank before the zero crossing.
+        next_rate=self.subject_pitch_rate+.25*self.subject_pitch_accel
+        turning=(abs(self.face_speed)<14. and self.face_speed*self.face_acceleration<0.
+                 and abs(next_rate)>4. and self.face_speed*next_rate<0.
+                 and self.subject_pitch_accel*self.face_acceleration>0.)
+        if turning:
+            predicted=next_rate
+        if (not self.waiting_person and age<=.22 and abs(predicted)>2.
+                and (turning or predicted*self.face_speed>0. or predicted*demand>0.)):
+            sign=math.copysign(1.,predicted)
+            end=7.*sign
+            if self.cue_path is None and sign*self.pitch_lead>5.5:
+                # Only compensate a measured loss of shaft speed after
+                # the internal interpolator has taken up the reversal.
+                ahead=sign*(self.a.feedback[3][0]-self.a.pos[3])
+                weight=max(0.,min(1.,(ahead-2.)/4.))
+                deficit=sign*(self.face_speed-self.pitch_shaft_rate)
+                end+=sign*weight*max(-2.,min(4.,.16*deficit))
+            error=self.pitch_lead-end
+            pole=19.
+            decay=math.exp(-pole*dt)
+            blend=self.pitch_lead_rate+pole*error
+            self.pitch_lead=end+(error+blend*dt)*decay
+            self.pitch_lead_rate=(self.pitch_lead_rate-pole*blend*dt)*decay
+        else:
+            self.pitch_lead_rate=0.
+        bounded=max(-145.-self.face_offset,min(145.-self.face_offset,self.pitch_lead))
+        if bounded!=self.pitch_lead:
+            self.pitch_lead=bounded
+            self.pitch_lead_rate=0.
+
     def notice_pose(self,t,pan):
         dt=t-self.face_clock
         self.face_clock=t
+        shaft=self.a.pos[3]
         if 0<dt<=.080:
+            self.pitch_shaft_rate+=(shaft-self.pitch_shaft-dt*self.pitch_shaft_rate)/(.07+dt)
+            self.pitch_shaft=shaft
             demand=0.
             age=t-self.face_stamp
             if not self.waiting_person and age<=.22 and t<self.timeout:
                 # Include shaft feedback without counteracting an intentional nod.
                 cue_pitch=self.a.goal[3]-(self.neutral[3]+self.face_offset+self.pitch_lead)
                 shaft=self.a.pos[3]-cue_pitch
-                demand=self.subject_pitch_rate+1.5*(self.filtered_pitch+
-                        self.subject_pitch_rate*min(.12,age+.04)-shaft)
-                if abs(self.subject_pitch_rate)<4 and abs(self.filtered_pitch-shaft)<5:
+                # Follow the estimated world trajectory with the fractional
+                # planner. Feeding every shaft breakaway back into the planner
+                # at full gain made it brake, then restart, during one sweep.
+                nominal=self.neutral[3]+self.face_offset
+                projected=self.filtered_pitch+self.subject_pitch_rate*min(.22,age+.14)
+                trim=max(-6.,min(6.,.55*(nominal-shaft)))
+                demand=self.subject_pitch_rate+2.8*(projected-nominal)+trim
+                if (abs(self.subject_pitch_rate)<4 and abs(self.filtered_pitch-shaft)<5
+                        and abs(projected-nominal)<3):
                     demand=0.
             accepted=self.sent_pitch in (None,self.a.goal[3])
             self.face_speed,self.face_acceleration=s_curve(self.face_speed,self.face_acceleration,
@@ -386,18 +443,7 @@ class FromLook(Show):
             if accepted:
                 target=self.face_offset+self.face_speed*dt
                 self.face_offset=max(-145.,min(145.,target))
-                # The loaded wrist needs about 13 counts of reference travel
-                # to reverse. Advance the reference gently near zero speed.
-                if not self.waiting_person and age<=.22:
-                    # Take up friction in the direction of requested travel.
-                    # Keep the preload at rest: unwinding at zero speed used
-                    # to command a second reversal before the shaft responded.
-                    speed=self.face_speed
-                    if speed*self.face_acceleration>0.:
-                        speed+=.12*self.face_acceleration
-                    step=max(-44.,min(44.,2.4*speed))*dt
-                    self.pitch_lead=max(-7.,min(7.,self.pitch_lead+step))
-                self.pitch_lead=max(-145.-self.face_offset,min(145.-self.face_offset,self.pitch_lead))
+                self.update_pitch_lead(dt,age,demand)
                 if self.face_offset!=target:
                     self.face_speed=self.face_acceleration=0.
         else:
@@ -425,9 +471,49 @@ class FromLook(Show):
         self.sent_pitch=pose[3]
         return pose
 
+    def measured_resume_speed(self,axis,t,demand):
+        scans=(getattr(self.a,'last_anomaly',None) or {}).get('held_scans',[])
+        prior=self.review_velocity.get(axis,0.)
+        if len(scans)!=2 or demand*prior<=0 or self.waiting_person or t>=self.timeout:
+            return 0.
+        first,last=scans
+        a,b=first.get('sampled_at'),last.get('sampled_at')
+        if a is None or b is None or not .020<=b-a<=.10 or not .008<=t-b<=.09:
+            return 0.
+        sign=math.copysign(1.,prior)
+        early=(last['ticks'][axis]-first['ticks'][axis])/(b-a)
+        late=(self.a.pos[axis]-last['ticks'][axis])/(t-b)
+        # Seed only motion observed in both intervals, still wanted by the
+        # new face observation, bounded by the speed before the held packet.
+        return sign*max(0.,min(abs(prior),sign*early,sign*late,abs(demand)))
+
+    def run(self,t,d):
+        reviewing=self.confirm and self.c.phase=='notice'
+        super().run(t,d)
+        if reviewing:
+            # The normal review path checked the whole bus and kept the goals
+            # frozen. Update perception on these frames, never replay missed
+            # motion when tracking restarts.
+            self.follow.record(t,self.a.pos[0])
+            self.observe(t,d)
+            if not self.waiting_person:
+                self.follow.see(t,d.get('stamp',0),self.measurement(t,d))
+            if not self.confirm:
+                self.follow.last=self.face_clock=self.cue_last=t
+                self.follow.previous_pos=self.a.pos[0]
+                self.follow.servo_filter.step(self.a,t,self.a.goal[0])
+                self.face_speed=self.face_acceleration=self.pitch_lead_rate=0.
+                self.pitch_shaft,self.pitch_shaft_rate=self.a.pos[3],0.
+                if t-self.last_seen<=.20 and hasattr(self.follow,'world'):
+                    pan=self.follow.world_rate+2.*(self.follow.world-self.a.pos[0])
+                    self.follow.velocity=self.follow.request=self.measured_resume_speed(0,t,pan)
+                if self.cue_path is None and t-self.face_stamp<=.20:
+                    pitch=self.subject_pitch_rate+1.5*(self.filtered_pitch-self.a.pos[3])
+                    self.face_speed=self.measured_resume_speed(3,t,pitch)
+
     def recheck(self,t,axis,volts,samples):
         isolated=not self.confirm
-        super().recheck(t,axis,volts,samples)
+        self.review_velocity={0:self.follow.velocity,3:self.face_speed} if isolated else {}
         # In a pan-only scan all four carrying joints have fixed targets.
         # Acquire the same twelve healthy full-bus frames at 100 Hz after
         # an isolated mild roll reading. Repeated/deeper dips use normal timing.
@@ -438,9 +524,9 @@ class FromLook(Show):
               not (getattr(self.a,'last_anomaly',None) or {}).get('first_pass') and
               all(v>=5.1 and not moving for _,v,_,_,moving in samples) and
               all(not r[1] and not r[4] and not r[5] for r in self.a.feedback[1:]))
-        # The driver has already recorded three independent short replies,
-        # spaced 25 ms apart with all five goals held. For an independently verified single wrist
-        # sample, finish with three fresh full-bus scans at the normal rate.
+        # The driver has recorded three independent short replies spaced
+        # at least 25 ms apart with all five goals held. Finish an
+        # independently verified trigger with three fresh complete bus scans.
         # A new dip during this hold returns to the extended review above.
         detail=getattr(self.a,'last_anomaly',None) or {}
         shorts=detail.get('short_frames',[])
@@ -452,9 +538,29 @@ class FromLook(Show):
                     and detail.get('id')==axis and detail.get('samples')==samples
                     and not detail.get('first_pass') and len(shorts)==3
                     and all(v>=5.1 and not state for _,v,_,state,_ in samples))
+        scans=detail.get('held_scans',[])
+        complete=(clean_wrist and len(scans)==2 and .020<=scans[1]['at']-scans[0]['at']<=.10 and
+                  all(h['raw_goals']==self.a.goal and min(h['volts'])>=5.1 for h in scans))
+        # A second isolated pitch frame can occur after motion has already
+        # resumed. Reserve the full twelve-frame hold for this case. Dips in
+        # an ongoing review or a cluster of three still latch the fault.
+        last=self.last_wrist4_review
+        extended=(complete and verified_pitch and volts>=4.7 and isolated and
+                  last==self.last_clean_pitch and .5<=t-last<2. and t-self.last_extended_pitch>=5.)
+        super().recheck(t,axis,volts,samples,separate_verified_pitch=extended)
+        if axis==4:
+            self.last_clean_pitch=t if complete and verified_pitch and volts>=4.7 else -math.inf
+        if extended:
+            self.review_velocity={}
+            self.last_extended_pitch=t
+            self.scan_review_period=.020
+            return
         if clean_wrist:
-            self.confirm=3
-        self.scan_review_period=.010 if fast and not clean_wrist else .020
+            # Two distinct five-axis snapshots may already have been taken in
+            # the required spaces between independent short reads. Keep the
+            # final fresh owner scan after the third reply in all cases.
+            self.confirm=1 if complete else 3
+        self.scan_review_period=.010 if fast or clean_wrist else .020
 
     def send(self,q,caps=CAPS):
         endpoint=True
@@ -504,12 +610,15 @@ class FromLook(Show):
                     trim=max(-20.,min(12.,.44*(abs(velocity)-along)))
                     speed=max(12,round(speed+blend*trim))
             caps[1]=min(caps[1],speed)
-        if (self.c.phase=='notice' and self.cue_path is None
-                and self.face_speed*(q[3]-self.a.goal[3])>0):
-            along=1 if self.face_speed>0 else -1
+        if self.c.phase=='notice' and self.cue_path is None and q[3]!=self.a.goal[3]:
+            along=1 if q[3]>self.a.goal[3] else -1
             ahead=along*(q[3]-self.a.feedback[3][0])
+            # The packet includes both the geometric path and friction take-up.
+            # At reversal their rates differ by tens of ticks/s. Sending the
+            # nominal path speed alone leaves the servo interpolator behind.
+            reference_rate=max(0.,along*(self.face_speed+self.pitch_lead_rate))
             caps=SceneSpeeds(caps)
-            caps[4]=min(caps[4],max(16,round(abs(self.face_speed)+8.+3.*(ahead-2))))
+            caps[4]=min(caps[4],max(16,round(reference_rate+8.+3.*(ahead-2))))
         return super().send(q,caps) and endpoint
 
     def waiting_pan(self,t):
@@ -1101,21 +1210,56 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
             guard(time.monotonic()<deadline,'camera startup: '+str(load('state.json').get('camera_fault')))
             time.sleep(.09)
         def settle_gains():
-            # Keep targets fixed as the loaded position loop takes up the
-            # intermediate gain. Capture the actual load before the next write.
-            for _ in range(6):
-                time.sleep(.020)
-                held=capture('tracking_gain_settle')
-                guard(held['torque_on']==[1]*5 and held['raw_goals']==h['raw_goals']
-                      and all(v<n for v,n in zip(held['load'],(156,265,485,245,145))),
-                      'tracking gain transition load or target')
+            nonlocal h
+            goals=h['raw_goals'][:]
+            def held_load():
+                nonlocal h
+                peak=0
+                settled=deque(maxlen=3)
+                for _ in range(6):
+                    time.sleep(.020)
+                    h=capture('tracking_gain_settle')
+                    guard(h['torque_on']==[1]*5 and h['raw_goals']==goals
+                          and all(v<n for v,n in zip(h['load'],(156,265,485,245,145))),
+                          'tracking gain transition load or target')
+                    drive=h['load'][3]
+                    peak=max(peak,drive)
+                    reference,speed,_,_,_,moving=h['feedback'][3]
+                    if reference==goals[3] and not speed and not moving:
+                        settled.append(drive)
+                    else:
+                        settled.clear()
+                return max(settled) if len(settled)==3 else peak
+            peak=held_load()
+            # A fixed encoder error produces more drive when P is raised.
+            # Retract a maximum of three ticks towards a settled shaft.
+            # Verify the held pose before each packet and base the new gain
+            # on settled drive, not a sample from the middle of interpolation.
+            shaft=h['ticks'][:]
+            for step in (2,1):
+                error=h['ticks'][3]-goals[3]
+                if peak*62<=218*48 or abs(error)<8 or any(r[1] or r[5] for r in h['feedback']):
+                    break
+                goals[3]+=step if error>0 else -step
+                cancelled()
+                sync_positions(fd,{4:goals[3]},{4:18})
+                peak=held_load()
+                guard(diff(h['ticks'],shaft)<=3,'wrist gain transfer drift')
+            gain=max(48,min(62,int(218*48/max(1,peak))))
+            record('tracking_gain_choice',dict(load=peak,p=gain,goals=goals))
+            return bytes((gain,42+round((gain-48)*8/14),2))
         with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record), tracking_gains(fd,record,settle_gains):
             arm=WitnessArm(fd,h,cancelled)
             arm.retain_sensor_scan=True
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
             while not scene.finished:
                 t=time.monotonic()
-                scene.tick(current,target)
+                try:
+                    scene.tick(current,target)
+                except Exception as exc:
+                    record('tracking_interrupted',dict(reason=str(exc),last_anomaly=getattr(arm,'last_anomaly',None),
+                            held_goals=arm.goal[:],observed_ticks=arm.pos[:]))
+                    raise
                 row=scene.report(time.monotonic())
                 row['tracking_input']=bench.source if bench is not None else 'lamp_camera'
                 if bench is not None and bench.source=='generated_short_pitch':
@@ -1123,6 +1267,11 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 row['head_cue']=scene.show.cue_name
                 row['face_pitch']={'error_px':scene.show.face_error if t-scene.show.face_stamp<=.24 else None,
                                    'offset_ticks':round(scene.show.face_offset,1),'lead_ticks':round(scene.show.pitch_lead,2)}
+                row['pitch_motion']=dict(path_speed=round(scene.show.face_speed,2),
+                        lead_speed=round(scene.show.pitch_lead_rate,2),
+                        shaft_speed=round(scene.show.pitch_shaft_rate,2))
+                if scene.motion_io.get('issued'):
+                    row['issued_speed_words']=scene.motion_io['issued']
                 row['face_bearing']=scene.show.face_solution if 0<=t-scene.show.face_stamp<=.24 else None
                 record(row['phase'],row)
                 period=scene.show.scan_review_period if scene.show.confirm else .020

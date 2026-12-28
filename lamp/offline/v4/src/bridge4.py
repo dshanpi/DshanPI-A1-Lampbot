@@ -3,6 +3,8 @@ Call from a five-axis owner with the electrical and mechanical clearance
 already established. A fault or cancellation invalidates the entire session.
 """
 import time,math
+from copy import copy
+from powerwatch4 import sample
 from scene4 import Show,health,wrist_reviewable
 from lamp_arm import guard,SupplySample,WRIST5_LOW_ALARM_RAW
 from servo import read,word
@@ -48,6 +50,28 @@ class Session:
             h['light']='greet'
         return h
 
+    def scan_held_axes(self,held,check,scans):
+        """Independent read-only evidence during the gap between two short reads."""
+        a=self.c.a
+        check()
+        h=sample(a.fd)
+        h['sampled_at']=self.clock()
+        scans.append(h)
+        check()
+        guard(h['raw_goals']==held==a.goal and h['locked']==[1]*5 and
+              h['torque_on']==[1]*5 and all(0<=r[5]<=1 for r in h['feedback']),
+              'changed joint during held scan')
+        # Run the same motion, calibration, load, alarm and supply checks as
+        # the following controller tick without modifying the in-flight scan.
+        shadow=copy(a)
+        shadow.torque,shadow.active_caps=h['torque_on'],h['actual_caps']
+        shadow.feedback,shadow.pos=h['feedback'],h['ticks']
+        shadow.temp,shadow.volts=h['temps'],h['volts']
+        shadow.current_load=h['load']
+        shadow.expected={}
+        health(shadow)
+        return h
+
     def wrist_review(self,i,raw,t,reader,check,*,trigger_scan=None):
         a=self.c.a
         if raw is None:
@@ -82,12 +106,30 @@ class Session:
         if i==5:
             guard(word(raw[2:4])==held[4] and abs(word(raw[27:29])-held[4])<=12 and
                   raw[26] in (0,1),'unexpected wrist target')
-            responding=bool(raw[26] or abs(word(raw[16:18])-held[4]))
+            wrist_error=abs(word(raw[16:18])-held[4])
+            responding=bool(raw[26] or wrist_error)
+        overlap=(self.c.phase=='notice' and not self.show.confirm and
+                 getattr(self.show,'overlap_tracking_scans',False))
         for attempt in range(2):
             readings=x['samples']
-            for _ in range(3):
+            for sample_index in range(3):
                 check()
-                time.sleep(.025)
+                # At an isolated tracking trigger acquire the first independent
+                # reply immediately. Space the second and third replies from
+                # their predecessors; a repeat keeps the full retry cadence.
+                immediate=(attempt==0 and sample_index==0 and self.c.phase=='notice'
+                           and getattr(self.show,'immediate_tracking_review',False)
+                           and not self.show.confirm)
+                if overlap and attempt==0 and sample_index and readings[-1][1]>=5.1:
+                    due=self.clock()+.025
+                    snapshot=self.scan_held_axes(held,check,x.setdefault('held_scans',[]))
+                    if i==5:
+                        error=abs(snapshot['ticks'][4]-held[4])
+                        guard(error<=wrist_error+2,'wrist moved away from held target')
+                        wrist_error=min(error,wrist_error)
+                    time.sleep(max(0.,due-self.clock()))
+                elif not immediate:
+                    time.sleep(.025)
                 check()
                 short=reader(a.fd,i,62,5)
                 ms=round((self.clock()-t)*1000)

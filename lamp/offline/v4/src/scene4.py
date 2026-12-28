@@ -295,14 +295,15 @@ class Show:
         self.c.queue=[]
         self.path=None
         self.follow.stop_motion()
-    def recheck(self,t,axis,volts,samples):
+    def recheck(self,t,axis,volts,samples,*,separate_verified_pitch=False):
         """The bus owner freezes the command and independently obtains three replies."""
         try:
             guard(not self.blocked and not self.finished,'recurring voltage')
             waiting=getattr(self,'elbow_wait',None)
             fixed=waiting is not None and waiting['goals']==self.a.goal
             if axis==4 and volts<4.9 and not fixed:
-                guard(t-self.last_wrist4_review>=2. and (not self.confirm or 4 not in self.review_axes),
+                guard((t-self.last_wrist4_review>=2. or separate_verified_pitch) and
+                      (not self.confirm or 4 not in self.review_axes),
                       'recurring voltage')
             guard(wrist_reviewable(axis,volts,self.confirm) and len(samples)==3 and
                   all(5.0<=v<=5.9 and 0<h<38 and not err for ms,v,h,err,_ in samples)

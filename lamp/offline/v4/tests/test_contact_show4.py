@@ -226,10 +226,10 @@ class ContactSceneTest(unittest.TestCase):
             with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
                 with self.assertRaisesRegex(RuntimeError,'interrupt'):
                     with pan_start_force(None,lambda *_:None):
-                        self.assertEqual(memory[24],56 if eligible and writable else initial)
+                        self.assertEqual(memory[24],44 if eligible and writable else initial)
                         raise RuntimeError('interrupt')
             self.assertEqual(memory[24],initial)
-            self.assertEqual(writes,[56,initial] if eligible else [])
+            self.assertEqual(writes,[44,initial] if eligible else [])
 
     def test_base_start_force_retries_restore_after_a_serial_read_error(self):
         from contact_show4 import pan_start_force
@@ -244,7 +244,7 @@ class ContactSceneTest(unittest.TestCase):
             memory[data[0]]=writes[-1]
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with pan_start_force(None,lambda *_:None):
-                self.assertEqual(memory[24],56)
+                self.assertEqual(memory[24],44)
         self.assertEqual(writes[-2:],[16,16])
         self.assertEqual(memory[24],16)
 
@@ -259,11 +259,14 @@ class ContactSceneTest(unittest.TestCase):
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with self.assertRaisesRegex(RuntimeError,'cancel'):
                 with tracking_gains(None,lambda *_:None,lambda:None):
-                    self.assertEqual(settings,{1:[24,38,0],4:[54,44,1]})
+                    self.assertEqual(settings,{1:[28,42,0],4:[62,50,2]})
                     raise RuntimeError('cancel')
             self.assertEqual(settings,{1:[32,32,0],4:[32,32,0]})
+            with tracking_gains(None,lambda *_:None,lambda:bytes((56,47,2))):
+                self.assertEqual(settings[4],[56,47,2])
+            self.assertEqual(settings[4],[32,32,0])
             def interrupt_settle():
-                self.assertEqual(settings[4],[44,40,0])
+                self.assertEqual(settings[4],[48,42,0])
                 raise RuntimeError('mid-gain load')
             with self.assertRaisesRegex(RuntimeError,'mid-gain load'):
                 with tracking_gains(None,lambda *_:None,interrupt_settle):
@@ -389,7 +392,8 @@ class ContactSceneTest(unittest.TestCase):
                 break
         self.assertTrue(show.finished)
         self.assertTrue(held)
-        self.assertEqual(min(held),max(held))
+        self.assertAlmostEqual(min(held),max(held),places=8)
+        self.assertEqual(round(min(held)),round(max(held)))
         self.assertEqual(show.pan_resumes,0)
         self.assertFalse(show.welcomed_back)
         self.assertNotIn('wonder',show.played)
@@ -583,10 +587,74 @@ class ContactSceneTest(unittest.TestCase):
             show.run(.20+n*.02,{})
             self.assertEqual(a.goal,held)
             self.assertEqual(show.confirm,2-n)
+        self.assertAlmostEqual(show.face_clock,.24)
+        self.assertAlmostEqual(show.follow.last,.24)
+        self.assertEqual(show.face_speed,0.)
         show.recheck(.28,5,4.4,replies)
         show.recheck(.39,5,4.8,replies)
         self.assertEqual(show.confirm,12)
         self.assertEqual(a.goal,held)
+
+    def test_overlapped_review_counts_only_spaced_healthy_five_axis_scans(self):
+        for elapsed,voltage,expected in ((.025,5.2,1),(.005,5.2,3),(.025,5.,3)):
+            a=Arm()
+            a.goal=HIGH[:]
+            a.update()
+            c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+            show=FromLook(c,0.,'greet',60)
+            c.phase='notice'
+            replies=[[ms,5.2,24,0,0] for ms in (5,31,57)]
+            scans=[dict(at=t,volts=[voltage]*5,raw_goals=a.goal[:]) for t in (1.,1.+elapsed)]
+            a.last_anomaly=dict(id=5,samples=replies,short_frames=replies,held_scans=scans)
+            show.recheck(.10,5,4.4,replies)
+            self.assertEqual(show.confirm,expected)
+            self.assertEqual(a.commands,[])
+
+    def test_independent_second_pitch_dip_uses_full_hold_and_third_latches(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        full=bytearray(31)
+        full[0],full[22]=1,52
+        for off in (2,27):
+            full[off:off+2]=a.goal[3].to_bytes(2,'little')
+        replies=[[ms,5.2,24,0,0] for ms in (7,34,61)]
+        def trigger(t):
+            scans=[dict(at=t+n*.026,volts=[5.2]*5,raw_goals=a.goal[:]) for n in range(2)]
+            a.last_anomaly=dict(id=4,samples=replies,short_frames=replies,held_scans=scans,
+                                full_confirmation=dict(payload=list(full)))
+            show.recheck(t,4,4.7,replies)
+        trigger(.10)
+        show.run(.19,{})
+        self.assertFalse(show.confirm)
+        trigger(1.10)
+        self.assertEqual(show.confirm,12)
+        for n in range(12):
+            show.run(1.19+.02*n,{})
+        self.assertFalse(show.confirm)
+        with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+            trigger(2.25)
+        self.assertEqual(a.commands,[])
+
+    def test_resume_speed_requires_consecutive_measured_motion_and_fresh_direction(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.timeout=60.
+        show.review_velocity={3:-40.}
+        a.pos[3]=2600
+        scans=[dict(sampled_at=.02,ticks=[0,0,0,2603,0]),dict(sampled_at=.05,ticks=[0,0,0,2601,0])]
+        a.last_anomaly=dict(held_scans=scans)
+        self.assertAlmostEqual(show.measured_resume_speed(3,.09,-55.),-25.)
+        self.assertEqual(show.measured_resume_speed(3,.09,55.),0.)
+        self.assertEqual(show.measured_resume_speed(3,.20,-55.),0.)
+        a.pos[3]=2601
+        self.assertEqual(show.measured_resume_speed(3,.09,-55.),0.)
 
     def test_pitch_preload_holds_at_zero_and_reverses_continuously(self):
         a=Arm()
@@ -607,6 +675,27 @@ class ContactSceneTest(unittest.TestCase):
             show.notice_pose(.04,a.goal[0])
         self.assertLess(show.pitch_lead,4.)
         self.assertGreaterEqual(show.pitch_lead,4.-44.*.02)
+
+    def test_short_and_long_pitch_reversals_take_up_friction_at_the_same_rate(self):
+        offsets=[]
+        for speed in (4.,45.):
+            a=Arm()
+            a.goal=HIGH[:]
+            a.update()
+            c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+            show=FromLook(c,0.,'greet',60)
+            c.phase='notice'
+            show.timeout=60.
+            show.pitch_lead=-7.
+            with patch('contact_show4.s_curve',return_value=(speed,0.)):
+                for frame in range(1,11):
+                    t=.02*frame
+                    show.face_stamp=t
+                    a.goal=show.notice_pose(t,a.goal[0])
+            offsets.append(show.pitch_lead)
+        self.assertAlmostEqual(offsets[0],offsets[1])
+        self.assertGreater(offsets[0],5.)
+        self.assertLess(offsets[0],7.)
 
     def test_pitch_short_review_needs_independent_full_target_readback(self):
         for mismatch,expected in ((0,3),(1,12)):
@@ -701,7 +790,8 @@ class ContactSceneTest(unittest.TestCase):
         self.assertLess(min(v for t,v in offsets if t<6),-40)
         self.assertGreater(max(v for t,v in offsets if 6<t<13),40)
         held=[v for t,v in offsets if 15<t<19]
-        self.assertEqual(min(held),max(held))
+        self.assertAlmostEqual(min(held),max(held),places=8)
+        self.assertEqual(round(min(held)),round(max(held)))
         self.assertEqual(a.goal,HIGH)
 
     def test_camera_ray_solves_both_joint_angles_at_a_pitched_pose(self):
