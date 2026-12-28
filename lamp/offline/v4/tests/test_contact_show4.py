@@ -687,6 +687,7 @@ class ContactSceneTest(unittest.TestCase):
             c.phase='notice'
             show.timeout=60.
             show.pitch_lead=-7.
+            show.pitch_rate_peak=35.
             with patch('contact_show4.s_curve',return_value=(speed,0.)):
                 for frame in range(1,11):
                     t=.02*frame
@@ -696,6 +697,60 @@ class ContactSceneTest(unittest.TestCase):
         self.assertAlmostEqual(offsets[0],offsets[1])
         self.assertGreater(offsets[0],5.)
         self.assertLess(offsets[0],7.)
+
+    def test_wrist_running_bias_uses_recent_subject_motion_at_equal_planner_speed(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        show.face_speed=6.
+        for peak,expected in ((5.,2.5),(22.,7.)):
+            show.pitch_lead=show.pitch_lead_rate=0.
+            show.pitch_rate_peak=peak
+            for _ in range(45):
+                show.update_pitch_lead(.02,.05,6.)
+            self.assertAlmostEqual(show.pitch_lead,expected,places=3)
+
+    def test_slow_pitch_unloads_previous_direction_before_planner_reverses(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        show.pitch_rate_peak=5.
+        show.pitch_lead=4.
+        show.face_speed=1.
+        show.subject_pitch_rate=.45
+        show.subject_pitch_accel=-4.
+        for _ in range(15):
+            show.update_pitch_lead(.02,.05,1.)
+        self.assertLess(show.pitch_lead,0.)
+        prior=show.pitch_lead
+        show.update_pitch_lead(.02,.30,1.)
+        self.assertEqual(show.pitch_lead,prior)
+
+    def test_sub_four_tick_face_motion_keeps_asking_for_travel(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.timeout=60.
+        show.face_stamp=.02
+        show.subject_pitch_rate=2.5
+        show.pitch_rate_peak=3.
+        show.filtered_pitch=show.neutral[3]
+        with patch('contact_show4.s_curve',return_value=(0.,0.)) as ramp:
+            show.notice_pose(.02,a.goal[0])
+        self.assertGreater(ramp.call_args.args[2],2.)
+        show.subject_pitch_rate=show.pitch_rate_peak=0.
+        with patch('contact_show4.s_curve',return_value=(0.,0.)) as ramp:
+            show.notice_pose(.04,a.goal[0])
+        self.assertEqual(ramp.call_args.args[2],0.)
 
     def test_pitch_short_review_needs_independent_full_target_readback(self):
         for mismatch,expected in ((0,3),(1,12)):

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
+from follow_metrics4 import short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -16,6 +16,21 @@ class TrackingRippleTest(unittest.TestCase):
                     row = dict(at=t, stage=stage, data=dict(ticks=q, goals=q))
                     out.write(json.dumps(row) + '\n')
             return scorer(path)
+
+    def test_sweep_tracking_error_preserves_lag_and_removes_constant_pose_offset(self):
+        stages=[(0.,'notice')]+[(20.+i*.02,'notice') for i in range(11)]
+        with TemporaryDirectory() as directory:
+            p=Path(directory)/'tiny.jsonl'
+            for delayed in (False,True):
+                rows=[]
+                for i,(t,stage) in enumerate(stages):
+                    target=min(i,6)
+                    actual=105+(min(i,4) if delayed else target)
+                    rows.append(dict(at=t,stage=stage,data=dict(short_pitch_goal=target,ticks=[actual]*5)))
+                p.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+                result=short_sweep_tracking_error(p)
+                self.assertAlmostEqual(result['sampled_s'],.20)
+                self.assertEqual(result['centered_rms_ticks']>0.,delayed)
 
     def test_review_gap_includes_the_initial_blocking_read(self):
         samples = [(0., 'notice')] + [(2+i*.02, 'notice') for i in range(21)]
@@ -62,6 +77,18 @@ class TrackingRippleTest(unittest.TestCase):
             result=loaded_plateaus(path)
             for value in result.values():
                 self.assertEqual(value,dict(count=1,max_ms=200,max_release_ticks=6))
+
+    def test_small_motion_clock_counts_planner_rest_only_under_stimulus(self):
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'slow.jsonl'
+            with path.open('w') as out:
+                for n in range(51):
+                    t=n*.02
+                    d=dict(short_pitch_goal=3*t,pitch_motion=dict(path_speed=0. if n<26 else 3.))
+                    out.write(json.dumps(dict(at=t,stage='notice',data=d))+'\n')
+            values=short_sweep_planner(path)
+            self.assertAlmostEqual(values['target_moving_s'],.88,delta=.021)
+            self.assertAlmostEqual(values['planner_at_rest_s'],.38,delta=.021)
 
     def test_short_turn_counts_unanswered_small_command(self):
         samples=[(0,100,100),(.1,115,115),(.2,112,114),(.3,106,113),

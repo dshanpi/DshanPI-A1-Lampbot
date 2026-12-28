@@ -424,6 +424,65 @@ def small_target_response(path):
 
 
 
+def short_sweep_planner(path):
+    """Time that the nominal pitch path stops during a moving 16-count stimulus."""
+    history=deque()
+    previous=None
+    active=parked=0.
+    for row in iter_follow_rows(path):
+        t=row['at']
+        d=row['data']
+        signal=d.get('short_pitch_goal')
+        planner=d.get('pitch_motion')
+        if row['stage']!='notice' or signal is None or not planner or d.get('head_cue'):
+            previous=None
+            history.clear()
+            continue
+        if previous is None or not 0<t-previous<.055:
+            history.clear()
+        dt=0. if not history else t-previous
+        previous=t
+        history.append((t,signal))
+        while t-history[0][0]>.20:
+            history.popleft()
+        span=t-history[0][0]
+        if span>=.14 and abs(signal-history[0][1])>=2.*span:
+            active+=dt
+            if abs(planner['path_speed'])<.25:
+                parked+=dt
+    return dict(target_moving_s=round(active,2),planner_at_rest_s=round(parked,2))
+
+
+def short_sweep_tracking_error(path):
+    """Shape error in encoder counts on the steady 20–49 s part of the 16-count route."""
+    first=previous=None
+    seconds=total=squared=0.
+    for row in iter_follow_rows(path):
+        t=row['at']
+        if first is None:
+            first=t
+        if t-first>49.:
+            break
+        data=row['data']
+        target=data.get('short_pitch_goal')
+        if t-first<20. or row['stage']!='notice' or target is None or data.get('head_cue'):
+            previous=None
+            continue
+        error=data['ticks'][3]-target
+        if previous is not None:
+            last,old_error=previous
+            dt=t-last
+            if 0<dt<.055:
+                seconds+=dt
+                total+=dt*(old_error+error)/2
+                squared+=dt*(old_error**2+old_error*error+error**2)/3
+        previous=t,error
+    if not seconds:
+        return dict(sampled_s=0.,centered_rms_ticks=None)
+    variance=squared/seconds-(total/seconds)**2
+    return dict(sampled_s=round(seconds,2),centered_rms_ticks=round(max(0.,variance)**.5,2))
+
+
 def wrist_turns(path):
     """Time from a three-count command reversal to three counts of shaft travel."""
     direction=0
@@ -474,3 +533,5 @@ if __name__ == '__main__':
             small=small_target_response(log)
             if small:
                 print('short_target_encoder_ticks',json.dumps(small))
+                print('short_sweep_planner',json.dumps(short_sweep_planner(log)))
+                print('short_sweep_tracking_error',json.dumps(short_sweep_tracking_error(log)))

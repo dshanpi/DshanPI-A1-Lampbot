@@ -207,10 +207,11 @@ class FromLook(Show):
             self.subject_pitch_rate=max(-70.,min(70.,old_rate+(1.-pole)**2*residual/elapsed))
             slope=max(-125.,min(125.,(self.subject_pitch_rate-old_rate)/elapsed))
             self.subject_pitch_accel+=elapsed/(.20+elapsed)*(slope-self.subject_pitch_accel)
+            self.pitch_rate_peak=max(abs(self.subject_pitch_rate),self.pitch_rate_peak*math.exp(-elapsed/1.4))
         else:
             self.filtered_pitch=target
-            self.subject_pitch_rate=self.subject_pitch_accel=0.
-        self.face_solution=dict(yaw_deg=round(math.degrees(yaw),3),
+            self.subject_pitch_rate=self.subject_pitch_accel=self.pitch_rate_peak=0.
+        self.face_solution=dict(stamp=self.face_stamp,yaw_deg=round(math.degrees(yaw),3),
                                 pitch_deg=round(math.degrees(tilt),3),
                                 pan_ticks=round(pan+yaw/RAD_PER_TICK),
                                 pitch_ticks=round(pitch+tilt/RAD_PER_TICK),
@@ -273,7 +274,7 @@ class FromLook(Show):
         self.pitch_shaft_rate=0.
         self.face_speed=0.
         self.face_acceleration=0.
-        self.subject_pitch_rate=self.subject_pitch_accel=0.
+        self.subject_pitch_rate=self.subject_pitch_accel=self.pitch_rate_peak=0.
         self.filtered_pitch=self.a.pos[3]
         self.face_error=None
         self.face_stamp=-1.
@@ -378,9 +379,8 @@ class FromLook(Show):
             self.played.add(name)
 
     def update_pitch_lead(self,dt,age,demand):
-        # The friction offset depends on direction, not on how slowly
-        # the subject moves. A critically damped transition avoids a
-        # velocity step as the seven-count directional bias changes sides.
+        # Ease the directional offset across zero without introducing a
+        # velocity step. Its amplitude follows recent subject motion.
         predicted=self.face_speed+.12*self.face_acceleration
         # When the world bearing is turning and the planned sweep is
         # already braking, unload the old flank before the zero crossing.
@@ -390,11 +390,23 @@ class FromLook(Show):
                  and self.subject_pitch_accel*self.face_acceleration>0.)
         if turning:
             predicted=next_rate
-        if (not self.waiting_person and age<=.22 and abs(predicted)>2.
-                and (turning or predicted*self.face_speed>0. or predicted*demand>0.)):
-            sign=math.copysign(1.,predicted)
-            end=7.*sign
-            if self.cue_path is None and sign*self.pitch_lead>5.5:
+        # On a small, slow sweep the load starts to reverse before the
+        # shaft does. Unload the old direction continuously around the
+        # apex, using the observed person's rate rather than shaft noise.
+        gentle=(self.cue_path is None and 1.5<self.pitch_rate_peak<9.
+                and abs(self.subject_pitch_rate)+abs(self.subject_pitch_accel)>.75)
+        if gentle:
+            anticipated=self.subject_pitch_rate+.42*max(-9.,min(9.,self.subject_pitch_accel))
+        aligned=abs(predicted)>2. and (turning or predicted*self.face_speed>0. or predicted*demand>0.)
+        if not self.waiting_person and age<=.22 and (gentle or aligned):
+            sign=math.copysign(1.,anticipated if gentle else predicted)
+            # A tiny sustained face motion needs less running bias. Keep
+            # full take-up through the zero crossing of a wider sweep by
+            # using the recent subject speed, not the instantaneous command.
+            activity=max(0.,min(1.,(self.pitch_rate_peak-6.)/13.))
+            bias=2.5+4.5*activity*activity*(3.-2.*activity)
+            end=5.25*math.tanh(anticipated/2.2) if gentle else bias*sign
+            if not gentle and self.cue_path is None and sign*self.pitch_lead>bias-1.5:
                 # Only compensate a measured loss of shaft speed after
                 # the internal interpolator has taken up the reversal.
                 ahead=sign*(self.a.feedback[3][0]-self.a.pos[3])
@@ -434,8 +446,11 @@ class FromLook(Show):
                 projected=self.filtered_pitch+self.subject_pitch_rate*min(.22,age+.14)
                 trim=max(-6.,min(6.,.55*(nominal-shaft)))
                 demand=self.subject_pitch_rate+2.8*(projected-nominal)+trim
-                if (abs(self.subject_pitch_rate)<4 and abs(self.filtered_pitch-shaft)<5
-                        and abs(projected-nominal)<3):
+                # A slow moving face used to fall in the same deadband as a
+                # stationary one. Preserve feedforward through slow sweeps
+                # and park only after recent observed motion has also settled.
+                if (self.pitch_rate_peak<1.5 and abs(self.subject_pitch_rate)<.6
+                        and abs(self.filtered_pitch-shaft)<4 and abs(projected-nominal)<3):
                     demand=0.
             accepted=self.sent_pitch in (None,self.a.goal[3])
             self.face_speed,self.face_acceleration=s_curve(self.face_speed,self.face_acceleration,
@@ -1260,19 +1275,21 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                     record('tracking_interrupted',dict(reason=str(exc),last_anomaly=getattr(arm,'last_anomaly',None),
                             held_goals=arm.goal[:],observed_ticks=arm.pos[:]))
                     raise
-                row=scene.report(time.monotonic())
+                report_time=time.monotonic()
+                row=scene.report(report_time)
+                face_fresh=0<=report_time-scene.show.face_stamp<=.24
                 row['tracking_input']=bench.source if bench is not None else 'lamp_camera'
                 if bench is not None and bench.source=='generated_short_pitch':
                     row['short_pitch_goal']=getattr(bench,'pitch_signal',None)
                 row['head_cue']=scene.show.cue_name
-                row['face_pitch']={'error_px':scene.show.face_error if t-scene.show.face_stamp<=.24 else None,
+                row['face_pitch']={'error_px':scene.show.face_error if face_fresh else None,
                                    'offset_ticks':round(scene.show.face_offset,1),'lead_ticks':round(scene.show.pitch_lead,2)}
                 row['pitch_motion']=dict(path_speed=round(scene.show.face_speed,2),
                         lead_speed=round(scene.show.pitch_lead_rate,2),
                         shaft_speed=round(scene.show.pitch_shaft_rate,2))
                 if scene.motion_io.get('issued'):
                     row['issued_speed_words']=scene.motion_io['issued']
-                row['face_bearing']=scene.show.face_solution if 0<=t-scene.show.face_stamp<=.24 else None
+                row['face_bearing']=scene.show.face_solution if face_fresh else None
                 record(row['phase'],row)
                 period=scene.show.scan_review_period if scene.show.confirm else .020
                 time.sleep(max(.001,t+period-time.monotonic()))
