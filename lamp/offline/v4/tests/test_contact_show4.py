@@ -595,6 +595,24 @@ class ContactSceneTest(unittest.TestCase):
         self.assertEqual(show.confirm,12)
         self.assertEqual(a.goal,held)
 
+    def test_late_supply_review_preserves_only_a_fresh_confirmed_face(self):
+        for last_seen,waiting,keep in ((.96,False,True),(.64,False,False),(.96,True,False)):
+            a=Arm()
+            a.goal=HIGH[:]
+            a.update()
+            c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+            show=FromLook(c,0.,'greet',60)
+            c.phase='notice'
+            show.last_seen=last_seen
+            show.waiting_person=waiting
+            show.seen=[(last_seen-dt,('nose',270),0.) for dt in (.14,.07,0.)]
+            replies=[[ms,5.2,24,0,0] for ms in (6,32,58)]
+            a.last_anomaly=dict(id=5,samples=replies,short_frames=replies)
+            show.recheck(1.,5,4.3,replies)
+            self.assertEqual(show.confirm,3)
+            self.assertEqual(bool(show.seen),keep)
+            self.assertFalse(a.commands)
+
     def test_overlapped_review_counts_only_spaced_healthy_five_axis_scans(self):
         for elapsed,voltage,expected in ((.025,5.2,1),(.005,5.2,3),(.025,5.,3)):
             a=Arm()
@@ -609,6 +627,25 @@ class ContactSceneTest(unittest.TestCase):
             show.recheck(.10,5,4.4,replies)
             self.assertEqual(show.confirm,expected)
             self.assertEqual(a.commands,[])
+
+    def test_deeper_pitch_dip_counts_twelve_independent_healthy_scans(self):
+        for spacing,lowest,remaining in ((.026,5.2,10),(.009,5.2,12),(.026,5.,12)):
+            a=Arm()
+            a.goal=HIGH[:]
+            a.update()
+            c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+            show=FromLook(c,0.,'greet',60)
+            c.phase='notice'
+            replies=[[ms,5.2,24,0,0] for ms in (31,58,85)]
+            scans=[dict(sampled_at=t,at=t,volts=[lowest]*5,raw_goals=a.goal[:]) for t in (1.,1.+spacing)]
+            a.last_anomaly=dict(id=4,volts=4.6,interleaved_pitch=True,samples=replies,held_scans=scans)
+            show.recheck(.10,4,4.6,replies)
+            self.assertEqual(show.confirm,remaining)
+            self.assertEqual(show.scan_review_period,.020)
+            for n in range(remaining):
+                show.run(.20+n*.020,{})
+                self.assertEqual(show.confirm,remaining-n-1)
+                self.assertEqual(a.commands,[])
 
     def test_independent_second_pitch_dip_uses_full_hold_and_third_latches(self):
         a=Arm()
@@ -731,6 +768,52 @@ class ContactSceneTest(unittest.TestCase):
         prior=show.pitch_lead
         show.update_pitch_lead(.02,.30,1.)
         self.assertEqual(show.pitch_lead,prior)
+
+    def test_continuing_speed_word_rise_is_limited_but_reversal_is_immediate(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.cue_path=None
+        show.last=1.04
+        q=a.goal[:]
+        q[0]-=1
+        q[3]+=2
+        show.follow_speed_words={1:(1.,a.goal[0],-1,17,.5),4:(1.,a.goal[3],1,16,.5)}
+        packets=show.smooth_follow_words(q,{1:72,4:100})
+        self.assertEqual((packets[1][3],packets[4][3]),(27,29))
+        q[0]=a.goal[0]+1
+        self.assertEqual(show.smooth_follow_words(q,{1:72,4:100})[1][3],72)
+        show.follow_speed_words[4]=(1.,a.goal[3],1,16,.98)
+        a.pos[3]=a.feedback[3][0]
+        q[3]=a.pos[3]+2
+        self.assertEqual(show.smooth_follow_words(q,{1:72,4:100})[4][3],100)
+        show.last=1.2
+        self.assertEqual(show.smooth_follow_words(q,{1:72,4:100})[4][3],100)
+        show.waiting_person=True
+        self.assertFalse(show.smooth_follow_words(q,{1:72,4:100}))
+        self.assertFalse(show.follow_speed_words)
+
+    def test_word_drop_eases_only_for_a_lagging_shaft_and_obeys_caller_cap(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.cue_path=None
+        show.last=1.02
+        show.face_speed=40.
+        q=a.goal[:]
+        q[3]+=2
+        a.feedback[3][0]=a.goal[3]
+        show.follow_speed_words[4]=(1.,a.goal[3],1,65,.2)
+        show.pitch_shaft_rate=12.
+        self.assertEqual(show.smooth_follow_words(q,{4:16},{4:34})[4][3],34)
+        show.pitch_shaft_rate=44.
+        self.assertEqual(show.smooth_follow_words(q,{4:16},{4:34})[4][3],16)
 
     def test_sub_four_tick_face_motion_keeps_asking_for_travel(self):
         a=Arm()

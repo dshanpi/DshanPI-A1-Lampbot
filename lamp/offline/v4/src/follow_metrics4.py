@@ -483,6 +483,30 @@ def short_sweep_tracking_error(path):
     return dict(sampled_s=round(seconds,2),centered_rms_ticks=round(max(0.,variance)**.5,2))
 
 
+def speed_word_steps(path):
+    """Rising speed words on consecutive same-direction tracking packets."""
+    previous={}
+    rises={1:[],4:[]}
+    for row in iter_follow_rows(path):
+        d=row['data']
+        if row['stage']!='notice' or d.get('waiting_person'):
+            previous.clear()
+            continue
+        if d.get('head_cue'):
+            previous.pop(4,None)
+        for axis,goal,speed in d.get('issued_speed_words') or []:
+            if axis not in rises or (axis==4 and d.get('head_cue')):
+                continue
+            prior=previous.get(axis)
+            delta=0 if prior is None else goal-prior[1]
+            if prior is not None and 0.<row['at']-prior[0]<=.100 and delta*prior[3]>0:
+                rises[axis].append(max(0,speed-prior[2]))
+            previous[axis]=(row['at'],goal,speed,delta)
+    return {name:dict(samples=len(rises[k]),up_20=sum(x>=20 for x in rises[k]),
+                      largest_rise=max(rises[k],default=0))
+            for k,name in ((1,'base'),(4,'wrist'))}
+
+
 def face_sweep_accuracy(path):
     """Camera-frame angular error and measured excursion on the walking/squatting route."""
     samples={'base':[], 'wrist':[]}
@@ -555,6 +579,7 @@ if __name__ == '__main__':
         print(log.name, json.dumps(measure(log)))
         if args.wrist:
             print('wrist',json.dumps(wrist_motion(log)))
+            print('speed_word_steps',json.dumps(speed_word_steps(log)))
             accuracy=face_sweep_accuracy(log)
             if accuracy:
                 print('face_sweep_accuracy',json.dumps(accuracy))

@@ -500,7 +500,9 @@ class Arm:
             check_hot=d[23]>=42 and not loaded_elbow
             if loaded_elbow:
                 self.check_loaded_temperature(d,baseline[k],loadval,now)
-            active_review=getattr(self,'active_wrist_review',None) if i==5 and d[22]<49 else None
+            review_roll=i==5 and d[22]<49
+            review_pitch=i==4 and d[22]==46 and getattr(self,'interleave_pitch_review',False)
+            active_review=getattr(self,'active_wrist_review',None) if review_roll or review_pitch else None
             if active_review:
                 # The session records the triggering frame before any independent reads.
                 self.last_anomaly=active_review(i,d,now,read)

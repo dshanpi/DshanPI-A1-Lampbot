@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
+from follow_metrics4 import speed_word_steps, face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -31,6 +31,16 @@ class TrackingRippleTest(unittest.TestCase):
                 result=short_sweep_tracking_error(p)
                 self.assertAlmostEqual(result['sampled_s'],.20)
                 self.assertEqual(result['centered_rms_ticks']>0.,delayed)
+
+    def test_speed_word_score_excludes_launches_reversals_and_held_gaps(self):
+        with TemporaryDirectory() as directory:
+            p=Path(directory)/'words.jsonl'
+            sequence=[('notice',50,10),('notice',49,18),('notice',48,42),
+                      ('notice',49,84),('recheck',49,84),('notice',50,100)]
+            rows=[dict(at=i*.02,stage=stage,data=dict(issued_speed_words=[[1,q,v]]))
+                  for i,(stage,q,v) in enumerate(sequence)]
+            p.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            self.assertEqual(speed_word_steps(p)['base'],dict(samples=1,up_20=1,largest_rise=24))
 
     def test_face_sweep_uses_distinct_camera_frames_and_both_encoder_endpoints(self):
         frames=[(0.,0,50,50),(21.,1,50,48),(21.02,1,50,48),(22.,2,60,63)]

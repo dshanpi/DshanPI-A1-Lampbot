@@ -280,6 +280,7 @@ class FromLook(Show):
         self.face_stamp=-1.
         self.face_clock=t
         self.sent_pitch=None
+        self.follow_speed_words={}
         self.pitch_history=deque([(t,self.a.pos[3])],maxlen=32)
         self.face_solution=None
         self.follow=WalkingPan()
@@ -528,6 +529,7 @@ class FromLook(Show):
 
     def recheck(self,t,axis,volts,samples):
         isolated=not self.confirm
+        self.follow_speed_words.clear()
         self.review_velocity={0:self.follow.velocity,3:self.face_speed} if isolated else {}
         # In a pan-only scan all four carrying joints have fixed targets.
         # Acquire the same twelve healthy full-bus frames at 100 Hz after
@@ -570,6 +572,16 @@ class FromLook(Show):
             self.last_extended_pitch=t
             self.scan_review_period=.020
             return
+        if (detail.get('interleaved_pitch') and axis==4 and volts==4.6 and isolated
+                and len(scans)==2 and .020<=scans[1]['sampled_at']-scans[0]['sampled_at']<=.10
+                and all(h['raw_goals']==self.a.goal and min(h['volts'])>=5.1 for h in scans)
+                and len(samples)==3 and all(v>=5.1 and not state for _,v,_,state,_ in samples)):
+            # Both independently checked five-axis scans were taken after
+            # the first clean short reply. Ten more follow at the ordinary
+            # 20 ms period. No goal is written during any of the twelve.
+            self.confirm-=2
+            self.scan_review_period=.020
+            return
         if clean_wrist:
             # Two distinct five-axis snapshots may already have been taken in
             # the required spaces between independent short reads. Keep the
@@ -577,7 +589,50 @@ class FromLook(Show):
             self.confirm=1 if complete else 3
         self.scan_review_period=.010 if fast or clean_wrist else .020
 
+    def smooth_follow_words(self,q,caps,envelope=CAPS):
+        # The speed word is the interpolator speed ceiling for one target.
+        # The next target can arrive only a count away. Preserve its launch
+        # on reversal, then meter upward jumps on consecutive accepted writes.
+        proposals={}
+        if self.c.phase!='notice' or self.waiting_person:
+            self.follow_speed_words.clear()
+            return proposals
+        for axis,rate in ((1,250.),(4,330.)):
+            if axis==4 and self.cue_path is not None:
+                self.follow_speed_words.pop(axis,None)
+                continue
+            k=axis-1
+            if q[k]==self.a.goal[k]:
+                continue
+            direction=1 if q[k]>self.a.goal[k] else -1
+            speed=caps[axis]
+            prior=self.follow_speed_words.get(axis)
+            turned=self.last
+            if prior is not None:
+                stamp,last_goal,last_direction,last_speed,last_turn=prior
+                gap=self.last-stamp
+                if 0.<gap<=.16 and last_goal==self.a.goal[k] and last_direction==direction:
+                    turned=last_turn
+                    wrist=axis==4
+                    feedback=direction*(self.a.feedback[k][0]-self.a.pos[k])
+                    shaft_speed=(self.pitch_shaft_rate if wrist else self.follow.servo_filter.shaft_rate)
+                    planned=abs(self.face_speed if wrist else self.follow.velocity)
+                    take_up=(self.last-turned<=.22 and feedback<(4 if wrist else 2)
+                             and direction*shaft_speed<8. and direction*(q[k]-self.a.pos[k])<=(8 if wrist else 5))
+                    if not take_up:
+                        speed=min(speed,last_speed+max(1,round(rate*gap)))
+                    # A low speed word can also park the interpolator in the
+                    # middle of a sweep. Ease that drop only while the target
+                    # is still ahead and the shaft is below the requested pace.
+                    if (planned>=18. and 0.<=direction*shaft_speed<planned-5.
+                            and direction*(q[k]-self.a.feedback[k][0])>=2):
+                        floor=min(last_speed-rate*gap,planned+8.,envelope[axis])
+                        speed=max(speed,round(floor))
+            proposals[axis]=(self.last,q[k],direction,speed,turned)
+        return proposals
+
     def send(self,q,caps=CAPS):
+        envelope=caps
         endpoint=True
         velocity=None
         if self.c.phase in ('scan','front') and self.path:
@@ -634,7 +689,15 @@ class FromLook(Show):
             reference_rate=max(0.,along*(self.face_speed+self.pitch_lead_rate))
             caps=SceneSpeeds(caps)
             caps[4]=min(caps[4],max(16,round(reference_rate+8.+3.*(ahead-2))))
-        return super().send(q,caps) and endpoint
+        proposals=self.smooth_follow_words(q,caps,envelope)
+        if proposals:
+            caps=SceneSpeeds(caps)
+            caps.update({axis:packet[3] for axis,packet in proposals.items()})
+        accepted=super().send(q,caps)
+        for axis,packet in proposals.items():
+            if self.a.goal[axis-1]==packet[1]:
+                self.follow_speed_words[axis]=packet
+        return accepted and endpoint
 
     def waiting_pan(self,t):
         # Keep the last view through ordinary occlusions. If the camera has
@@ -1263,7 +1326,30 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
             gain=max(48,min(62,int(218*48/max(1,peak))))
             record('tracking_gain_choice',dict(load=peak,p=gain,goals=goals))
             return bytes((gain,42+round((gain-48)*8/14),2))
-        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record), tracking_gains(fd,record,settle_gains):
+        @contextmanager
+        def wrist_start_assist():
+            nonlocal h
+            goals=h['raw_goals'][:]
+            peak=0
+            for _ in range(3):
+                time.sleep(.020)
+                h=capture('wrist_drive_before')
+                guard(h['raw_goals']==goals and h['torque_on']==[1]*5,'changed wrist target')
+                peak=max(peak,h['load'][3])
+            apply=(peak<=195 and h['feedback'][3][0]==goals[3] and not any(h['feedback'][3][4:]))
+            setting=(temporary_setting(fd,record,4,24,bytes((16,0)),bytes((28,)),'wrist_tracking_start')
+                     if apply else nullcontext())
+            record('wrist_drive_choice',dict(peak=peak,apply=apply))
+            with setting:
+                for _ in range(3):
+                    time.sleep(.020)
+                    h=capture('wrist_drive_settle')
+                    guard(h['raw_goals']==goals and h['torque_on']==[1]*5
+                          and all(v<n for v,n in zip(h['load'],(156,265,485,245,145))),
+                          'wrist output transfer')
+                yield
+        with (pan_acceleration(fd,cancelled,record), pan_start_force(fd,record),
+              tracking_gains(fd,record,settle_gains),wrist_start_assist()):
             arm=WitnessArm(fd,h,cancelled)
             arm.retain_sensor_scan=True
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))

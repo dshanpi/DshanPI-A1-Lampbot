@@ -324,7 +324,11 @@ class Show:
             self.recovery.pause(self.c.phase in ('rise','to_read'),self.a.goal,self.a.pos)
             if self.arrival_speeds:self.arrival_speeds=ArrivalSpeeds(self.a.goal,t)
             self.follow.stop_motion()
-            self.seen.clear()
+            # A bus hold freezes motors. A camera-aware tracker can still
+            # use its recent, already confirmed sightings at the deadline.
+            if not (getattr(self,'overlap_tracking_scans',False) and self.c.phase=='notice'
+                    and not self.waiting_person and self.confirmed_person(t)):
+                self.seen.clear()
             self.arrival=None
             self.last=t
             self.scale=0.

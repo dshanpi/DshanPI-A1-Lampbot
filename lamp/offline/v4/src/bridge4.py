@@ -83,6 +83,8 @@ class Session:
         else:
             volts,temp,state=raw[22]/10,raw[23],raw[25]
         x=dict(at=time.time(),id=i,volts=volts,temp=temp,state=state,samples=[],short_frames=[])
+        deep_pitch=i==4 and raw is not None and volts==4.6
+        if deep_pitch:x['interleaved_pitch']=True
         a.last_anomaly=x
         if raw is not None:x['trigger_payload']=list(raw)
         elif trigger_scan is not None:
@@ -117,7 +119,7 @@ class Session:
                 # At an isolated tracking trigger acquire the first independent
                 # reply immediately. Space the second and third replies from
                 # their predecessors; a repeat keeps the full retry cadence.
-                immediate=(attempt==0 and sample_index==0 and self.c.phase=='notice'
+                immediate=(not deep_pitch and attempt==0 and sample_index==0 and self.c.phase=='notice'
                            and getattr(self.show,'immediate_tracking_review',False)
                            and not self.show.confirm)
                 if overlap and attempt==0 and sample_index and readings[-1][1]>=5.1:
@@ -197,8 +199,14 @@ class Session:
             pending=sync_words(a.expected) if isinstance(a.expected,dict) else []
             try:
                 a.active_wrist_review=lambda i,d,t,reader:self.wrist_review(i,d,t,reader,check)
+                # The deeper pitch dip keeps all twelve full-bus checks.
+                # Collect two inside the existing three short-read waits.
+                a.interleave_pitch_review=(c.phase=='notice' and not r.confirm
+                                           and getattr(r,'overlap_tracking_scans',False))
                 try:a.check()
-                finally:del a.active_wrist_review
+                finally:
+                    del a.active_wrist_review
+                    del a.interleave_pitch_review
             except SupplySample:
                 x=a.last_anomaly
                 check()

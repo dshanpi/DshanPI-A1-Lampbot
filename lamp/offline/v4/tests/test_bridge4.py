@@ -169,6 +169,29 @@ class Adapter(unittest.TestCase):
             self.assertEqual(len(event['short_frames']),3)
             self.assertEqual(a.commands,[])
 
+    def test_deeper_pitch_review_retains_first_wait_and_interleaves_two_whole_bus_reads(self):
+        from unittest.mock import patch
+        c,k=owner()
+        c.a.fd=None
+        t=[.100]
+        run=Session(c,k,clock=lambda:t[0])
+        c.phase='notice'
+        run.show.immediate_tracking_review=run.show.overlap_tracking_scans=True
+        raw=bytearray(31)
+        raw[0],raw[22],raw[23]=1,46,24
+        def capture(held,check,scans):
+            self.assertEqual(held,c.a.goal)
+            scans.append(dict(sampled_at=t[0]))
+            return scans[-1]
+        with patch('bridge4.time.sleep',side_effect=lambda dt:t.__setitem__(0,t[0]+dt)), \
+             patch.object(run,'scan_held_axes',side_effect=capture):
+            event=run.wrist_review(4,raw,.098,lambda *_:bytes((52,24,0,0,0)),lambda:None)
+        self.assertTrue(event['interleaved_pitch'])
+        self.assertEqual(event['trigger_payload'][22],46)
+        self.assertEqual([v[0] for v in event['samples']],[27,52,77])
+        self.assertEqual(len(event['held_scans']),2)
+        self.assertEqual(c.a.commands,[])
+
     def test_held_snapshot_keeps_live_driver_state_and_rejects_changed_goal_or_alarm(self):
         from unittest.mock import patch
         c,k=owner()
