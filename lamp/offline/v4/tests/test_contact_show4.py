@@ -732,6 +732,26 @@ class ContactSceneTest(unittest.TestCase):
         show.update_pitch_lead(.02,.30,1.)
         self.assertEqual(show.pitch_lead,prior)
 
+    def test_wide_sweep_unloads_the_old_flank_before_the_face_reverses(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        show.pitch_rate_peak=35.
+        show.face_speed=12.
+        show.subject_pitch_rate=9.
+        show.subject_pitch_accel=-31.
+        show.pitch_lead=7.
+        trace=[]
+        for _ in range(18):
+            show.update_pitch_lead(.02,.04,11.)
+            trace.append(show.pitch_lead)
+        self.assertLess(trace[-1],0.)
+        self.assertGreater(trace[0],6.)
+        self.assertEqual(trace,sorted(trace,reverse=True))
+
     def test_sub_four_tick_face_motion_keeps_asking_for_travel(self):
         a=Arm()
         a.goal=HIGH[:]

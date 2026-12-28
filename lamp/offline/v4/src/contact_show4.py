@@ -395,18 +395,26 @@ class FromLook(Show):
         # apex, using the observed person's rate rather than shaft noise.
         gentle=(self.cue_path is None and 1.5<self.pitch_rate_peak<9.
                 and abs(self.subject_pitch_rate)+abs(self.subject_pitch_accel)>.75)
-        if gentle:
-            anticipated=self.subject_pitch_rate+.42*max(-9.,min(9.,self.subject_pitch_accel))
+        sweeping=(self.cue_path is None and self.pitch_rate_peak>=9.
+                  and abs(self.subject_pitch_rate)+abs(self.subject_pitch_accel)>2.)
         aligned=abs(predicted)>2. and (turning or predicted*self.face_speed>0. or predicted*demand>0.)
-        if not self.waiting_person and age<=.22 and (gentle or aligned):
-            sign=math.copysign(1.,anticipated if gentle else predicted)
-            # A tiny sustained face motion needs less running bias. Keep
-            # full take-up through the zero crossing of a wider sweep by
-            # using the recent subject speed, not the instantaneous command.
+        if not self.waiting_person and age<=.22 and (gentle or sweeping or aligned):
             activity=max(0.,min(1.,(self.pitch_rate_peak-6.)/13.))
             bias=2.5+4.5*activity*activity*(3.-2.*activity)
-            end=5.25*math.tanh(anticipated/2.2) if gentle else bias*sign
-            if not gentle and self.cue_path is None and sign*self.pitch_lead>bias-1.5:
+            if gentle:
+                anticipated=self.subject_pitch_rate+.42*max(-9.,min(9.,self.subject_pitch_accel))
+                end=5.25*math.tanh(anticipated/2.2)
+            elif sweeping:
+                # A wide sweep takes several frames to unload. Ease out of
+                # the old direction while the face is still approaching its
+                # extremum, instead of reversing a full preload in one step.
+                anticipated=self.subject_pitch_rate+.32*max(-70.,min(70.,self.subject_pitch_accel))
+                end=bias*math.tanh(anticipated/10.)
+            else:
+                end=math.copysign(bias,predicted)
+            sign=math.copysign(1.,end)
+            if (not gentle and self.cue_path is None and abs(end)>bias-1.
+                    and sign*self.pitch_lead>bias-1.5):
                 # Only compensate a measured loss of shaft speed after
                 # the internal interpolator has taken up the reversal.
                 ahead=sign*(self.a.feedback[3][0]-self.a.pos[3])
