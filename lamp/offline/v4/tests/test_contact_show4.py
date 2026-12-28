@@ -752,6 +752,24 @@ class ContactSceneTest(unittest.TestCase):
         self.assertGreater(trace[0],6.)
         self.assertEqual(trace,sorted(trace,reverse=True))
 
+    def test_wide_sweep_reduces_preload_when_shaft_is_already_past_the_face(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        show.pitch_rate_peak=32.
+        show.face_speed=show.subject_pitch_rate=18.
+        offsets=[]
+        for displacement in (8,-8):
+            show.filtered_pitch=a.pos[3]+displacement
+            show.pitch_lead=show.pitch_lead_rate=0.
+            for _ in range(30):
+                show.update_pitch_lead(.02,.04,18.)
+            offsets.append(show.pitch_lead)
+        self.assertGreater(offsets[0]-offsets[1],5.)
+
     def test_sub_four_tick_face_motion_keeps_asking_for_travel(self):
         a=Arm()
         a.goal=HIGH[:]

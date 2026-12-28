@@ -408,8 +408,13 @@ class FromLook(Show):
                 # A wide sweep takes several frames to unload. Ease out of
                 # the old direction while the face is still approaching its
                 # extremum, instead of reversing a full preload in one step.
-                anticipated=self.subject_pitch_rate+.40*max(-70.,min(70.,self.subject_pitch_accel))
-                end=bias*math.tanh(anticipated/4.5)
+                anticipated=self.subject_pitch_rate+.48*max(-70.,min(70.,self.subject_pitch_accel))
+                end=bias*math.tanh(anticipated/2.8)
+                # Close the take-up correction on the face bearing itself.
+                # If the loaded shaft has already passed the subject, a
+                # velocity deficit alone would add effort on the wrong side.
+                target_now=self.filtered_pitch+max(0.,min(.10,age))*self.subject_pitch_rate
+                end+=max(-3.,min(3.,.45*(target_now-self.a.pos[3])))
             else:
                 end=math.copysign(bias,predicted)
             sign=math.copysign(1.,end)

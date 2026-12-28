@@ -330,7 +330,8 @@ class WalkingPan(PanFollow):
                 # During braking, account for velocity-observer lag before
                 # the acceleration-limited base reaches the turning point.
                 v+=clamp(.13*self.world_acceleration,-12.,12.)
-            feed=math.copysign(max(0.,abs(v)-3.),v)
+            # Quiet a stationary landmark while preserving walking speed.
+            feed=v*(v*v/(v*v+9.))
             target=self.world+feed*min(.23,self.last-self.stamp+.10)
             # Friction take-up changes the motor setpoint before the person
             # changes direction. Close the outer loop on the continuous path
