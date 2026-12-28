@@ -258,12 +258,19 @@ class ContactSceneTest(unittest.TestCase):
             settings[axis][:len(data)-1]=data[1:]
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with self.assertRaisesRegex(RuntimeError,'cancel'):
-                with tracking_gains(None,lambda *_:None):
-                    self.assertEqual(settings,{1:[24,38,0],4:[60,48,1]})
+                with tracking_gains(None,lambda *_:None,lambda:None):
+                    self.assertEqual(settings,{1:[24,38,0],4:[54,44,1]})
                     raise RuntimeError('cancel')
             self.assertEqual(settings,{1:[32,32,0],4:[32,32,0]})
+            def interrupt_settle():
+                self.assertEqual(settings[4],[44,40,0])
+                raise RuntimeError('mid-gain load')
+            with self.assertRaisesRegex(RuntimeError,'mid-gain load'):
+                with tracking_gains(None,lambda *_:None,interrupt_settle):
+                    self.fail('unexpected final gain')
+            self.assertEqual(settings,{1:[32,32,0],4:[32,32,0]})
             settings[4][1]=41
-            with tracking_gains(None,lambda *_:None):
+            with tracking_gains(None,lambda *_:None,lambda:None):
                 self.assertEqual(settings[4],[32,41,0])
 
     def test_loaded_rise_restores_elbow_interpolation_on_abort(self):
@@ -580,6 +587,26 @@ class ContactSceneTest(unittest.TestCase):
         show.recheck(.39,5,4.8,replies)
         self.assertEqual(show.confirm,12)
         self.assertEqual(a.goal,held)
+
+    def test_pitch_preload_holds_at_zero_and_reverses_continuously(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.timeout=60.
+        show.pitch_lead=4.
+        show.cue_path=None
+        show.cue_lock=show.pan_resumes
+        show.face_stamp=.02
+        with patch('contact_show4.s_curve',side_effect=[(0.,0.),(-12.,-50.)]):
+            show.notice_pose(.02,a.goal[0])
+            self.assertEqual(show.pitch_lead,4.)
+            a.goal[3]=show.sent_pitch
+            show.notice_pose(.04,a.goal[0])
+        self.assertLess(show.pitch_lead,4.)
+        self.assertGreaterEqual(show.pitch_lead,4.-44.*.02)
 
     def test_pitch_short_review_needs_independent_full_target_readback(self):
         for mismatch,expected in ((0,3),(1,12)):

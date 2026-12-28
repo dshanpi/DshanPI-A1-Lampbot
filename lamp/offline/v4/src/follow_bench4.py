@@ -58,6 +58,7 @@ class ExpressionTarget(WalkingTarget):
 class MovingFace:
     """Synthetic face at a known world bearing, projected from both encoders."""
     source='generated_moving_face'
+    pitch_amplitude=70.
 
     def __init__(self):
         self.start=None
@@ -76,7 +77,8 @@ class MovingFace:
         fade=max(0.,min(1.,(55.-elapsed)/4.))
         radians=math.tau/4096
         yaw=(LOOK[0]-pan+125*fade*math.sin(.68*moving))*radians
-        elevation=70*fade*math.sin(.67*moving)*radians
+        self.pitch_signal=self.pitch_amplitude*fade*math.sin(.67*moving)
+        elevation=self.pitch_signal*radians
         tilt=(pitch-LOOK[3])*radians
         forward=math.cos(elevation)*math.cos(yaw)
         down=math.sin(elevation)
@@ -88,3 +90,8 @@ class MovingFace:
         self.last=dict(stamp=t,valid=True,count=5,rotation=270,kind='nose',point=nose,
                        confidence=.95,nose=nose,nose_score=.95)
         return self.last
+
+
+class ShortPitchFace(MovingFace):
+    source='generated_short_pitch'
+    pitch_amplitude=8.

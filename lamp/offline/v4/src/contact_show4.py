@@ -85,7 +85,7 @@ def pan_acceleration(fd,cancelled,record):
 
 
 @contextmanager
-def temporary_setting(fd,record,axis,reg,stock,update,event):
+def temporary_setting(fd,record,axis,reg,stock,update,event,*,intermediate=None,settle=None):
     """Change the selected register bytes, with model, lock and full setting readback."""
     original=read(fd,axis,reg,len(stock))
     locked=read(fd,axis,55,1)
@@ -96,6 +96,12 @@ def temporary_setting(fd,record,axis,reg,stock,update,event):
         yield
         return
     try:
+        if intermediate is not None:
+            request(fd,axis,3,[reg,*intermediate])
+            observed=read(fd,axis,reg,len(stock))
+            guard(observed in (original,intermediate),event+' intermediate readback')
+            record(event+'_intermediate',dict(axis=axis,setting=observed.hex()))
+            settle()
         request(fd,axis,3,[reg,*update])
         actual=read(fd,axis,reg,len(stock))
         guard(actual in (original,update+stock[len(update):]),event+' readback')
@@ -120,12 +126,12 @@ def pan_start_force(fd,record):
 
 
 @contextmanager
-def tracking_gains(fd,record):
+def tracking_gains(fd,record,settle):
     # Position P, D and I occupy registers 21..23. A smaller position
     # error can now overcome static friction after a direction change.
     stock=bytes((32,32,0))
     with temporary_setting(fd,record,1,21,stock,bytes((24,38)),'pan_position_pd'), \
-         temporary_setting(fd,record,4,21,stock,bytes((60,48,1)),'pitch_tracking_pid'):
+         temporary_setting(fd,record,4,21,stock,bytes((54,44,1)),'pitch_tracking_pid',intermediate=bytes((44,40,0)),settle=settle):
         yield
 
 
@@ -383,10 +389,14 @@ class FromLook(Show):
                 # The loaded wrist needs about 13 counts of reference travel
                 # to reverse. Advance the reference gently near zero speed.
                 if not self.waiting_person and age<=.22:
-                    predicted=self.face_speed+.12*self.face_acceleration
-                    lead=6.*math.tanh(predicted/12.)
-                    step=(lead-self.pitch_lead)*dt/(.10+dt)
-                    self.pitch_lead+=max(-25.*dt,min(25.*dt,step))
+                    # Take up friction in the direction of requested travel.
+                    # Keep the preload at rest: unwinding at zero speed used
+                    # to command a second reversal before the shaft responded.
+                    speed=self.face_speed
+                    if speed*self.face_acceleration>0.:
+                        speed+=.12*self.face_acceleration
+                    step=max(-44.,min(44.,2.4*speed))*dt
+                    self.pitch_lead=max(-7.,min(7.,self.pitch_lead+step))
                 self.pitch_lead=max(-145.-self.face_offset,min(145.-self.face_offset,self.pitch_lead))
                 if self.face_offset!=target:
                     self.face_speed=self.face_acceleration=0.
@@ -491,7 +501,7 @@ class FromLook(Show):
                 if measured is not None:
                     along=measured if velocity>0 else -measured
                     blend=min(1.,(abs(velocity)-24.)/16.)
-                    trim=max(-16.,min(16.,.32*(abs(velocity)-along)))
+                    trim=max(-20.,min(12.,.44*(abs(velocity)-along)))
                     speed=max(12,round(speed+blend*trim))
             caps[1]=min(caps[1],speed)
         if (self.c.phase=='notice' and self.cue_path is None
@@ -1090,7 +1100,16 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 break
             guard(time.monotonic()<deadline,'camera startup: '+str(load('state.json').get('camera_fault')))
             time.sleep(.09)
-        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record), tracking_gains(fd,record):
+        def settle_gains():
+            # Keep targets fixed as the loaded position loop takes up the
+            # intermediate gain. Capture the actual load before the next write.
+            for _ in range(6):
+                time.sleep(.020)
+                held=capture('tracking_gain_settle')
+                guard(held['torque_on']==[1]*5 and held['raw_goals']==h['raw_goals']
+                      and all(v<n for v,n in zip(held['load'],(156,265,485,245,145))),
+                      'tracking gain transition load or target')
+        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record), tracking_gains(fd,record,settle_gains):
             arm=WitnessArm(fd,h,cancelled)
             arm.retain_sensor_scan=True
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
@@ -1099,6 +1118,8 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 scene.tick(current,target)
                 row=scene.report(time.monotonic())
                 row['tracking_input']=bench.source if bench is not None else 'lamp_camera'
+                if bench is not None and bench.source=='generated_short_pitch':
+                    row['short_pitch_goal']=getattr(bench,'pitch_signal',None)
                 row['head_cue']=scene.show.cue_name
                 row['face_pitch']={'error_px':scene.show.face_error if t-scene.show.face_stamp<=.24 else None,
                                    'offset_ticks':round(scene.show.face_offset,1),'lead_ticks':round(scene.show.pitch_lead,2)}

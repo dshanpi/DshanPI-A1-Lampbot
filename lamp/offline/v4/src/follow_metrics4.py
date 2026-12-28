@@ -297,9 +297,11 @@ def inclusive_pauses(path):
                 merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
             else:
                 merged.append((a,b))
-        durations=[b-a for a,b in merged if b-a>=.100]
+        counted=[(a,b) for a,b in merged if b-a>=.100]
+        overlap=sum(any(a<r['end'] and r['begin']<b for r in reviews) for a,b in counted)
+        durations=[b-a for a,b in counted]
         return dict(count=len(durations),max_ms=round(1000*max(durations,default=0)),
-                    total_s=round(sum(durations),2))
+                    total_s=round(sum(durations),2),with_review=overlap)
     result={axis:summarize(intervals) for axis,intervals in spans.items()}
     result['reviews']=[dict(axes=list(r['events'].values()),ms=round(1000*(r['end']-r['begin'])),
                             next_goal_ms=r['next_goal_ms'])
@@ -320,6 +322,65 @@ def iter_follow_rows(path):
                 if stage not in ('notice','recheck'):
                     break
                 yield row
+
+
+def short_wrist_turns(path):
+    """Score the new excursion, including small reversals after a small stroke."""
+    direction=0
+    extreme=None
+    pending=None
+    turns=[]
+    for row in iter_follow_rows(path):
+        t=row['at']
+        q=row['data']['goals'][3]
+        p=row['data']['ticks'][3]
+        if extreme is None:
+            extreme=q
+        if direction==0:
+            if abs(q-extreme)>=3:
+                direction=1 if q>extreme else -1
+                extreme=q
+            continue
+        if pending and pending['response_ms'] is None and direction*(p-pending['shaft'])>=3:
+            pending['response_ms']=round(1000*(t-pending['at']))
+        if direction*(q-extreme)>0:
+            extreme=q
+        elif direction*(extreme-q)>=3:
+            if pending:
+                pending['travel']=abs(extreme-pending['origin'])
+                turns.append(pending)
+            pending=dict(at=t,shaft=p,origin=extreme,response_ms=None)
+            direction=-direction
+            extreme=q
+    if pending:
+        pending['travel']=abs(extreme-pending['origin'])
+        turns.append(pending)
+    return [(turn['travel'],turn['response_ms']) for turn in turns if 3<=turn['travel']<=24]
+
+
+def small_target_response(path):
+    """Measure shaft travel between opposite near-peaks of the 16-tick target."""
+    side=0
+    start=None
+    cue=False
+    sweeps=[]
+    for row in iter_follow_rows(path):
+        d=row['data']
+        signal=d.get('short_pitch_goal')
+        if signal is None:
+            continue
+        cue=cue or bool(d.get('head_cue'))
+        new_side=1 if signal>=7.95 else -1 if signal<=-7.95 else 0
+        if not new_side or new_side==side:
+            continue
+        pos=d['ticks'][3]
+        if start is not None and not cue:
+            sweeps.append(new_side*(pos-start))
+        start=pos
+        side=new_side
+        cue=bool(d.get('head_cue'))
+    return sweeps
+
 
 
 def wrist_turns(path):
@@ -367,3 +428,7 @@ if __name__ == '__main__':
             print('ripple',json.dumps(tracking_ripple(log)))
             print('inclusive',json.dumps(inclusive_pauses(log)))
             print('wrist_turns',json.dumps(wrist_turns(log)))
+            print('short_wrist_ticks_ms',json.dumps(short_wrist_turns(log)))
+            small=small_target_response(log)
+            if small:
+                print('short_target_encoder_ticks',json.dumps(small))

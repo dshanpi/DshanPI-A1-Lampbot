@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import inclusive_pauses, tracking_ripple, wrist_turns
+from follow_metrics4 import inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -33,7 +33,7 @@ class TrackingRippleTest(unittest.TestCase):
                              (.17,'recheck'), (.34,'notice'), (.36,'gesture'),
                              (.46,'recheck')],inclusive_pauses)
         for axis in ('base','wrist'):
-            self.assertEqual(result[axis],dict(count=1,max_ms=320,total_s=.32))
+            self.assertEqual(result[axis],dict(count=1,max_ms=320,total_s=.32,with_review=1))
         self.assertEqual(result['reviews'],[dict(axes=[],ms=320,next_goal_ms=320)])
         self.assertFalse(result['incomplete'])
 
@@ -48,3 +48,24 @@ class TrackingRippleTest(unittest.TestCase):
                 for t,stage,q,pos in samples:
                     out.write(json.dumps(dict(at=t,stage=stage,data=dict(goals=[q]*5,ticks=[pos]*5)))+'\n')
             self.assertEqual(wrist_turns(path),dict(count=1,unresolved=1,median_ms=300,max_ms=300))
+
+    def test_short_turn_counts_unanswered_small_command(self):
+        samples=[(0,100,100),(.1,115,115),(.2,112,114),(.3,106,113),
+                 (.4,109,113),(.5,114,117)]
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'short.jsonl'
+            with path.open('w') as out:
+                for t,q,pos in samples:
+                    out.write(json.dumps(dict(at=t,stage='notice',data=dict(goals=[q]*5,ticks=[pos]*5)))+'\n')
+            self.assertEqual(short_wrist_turns(path),[(9,None),(8,100)])
+
+    def test_small_target_score_excludes_expression_and_includes_review(self):
+        samples=[('notice',8,100,None), ('recheck',1,99,None), ('notice',-8,85,None),
+                 ('notice',0,89,'hello'), ('notice',8,124,None), ('notice',-8,125,None)]
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'probe.jsonl'
+            with path.open('w') as out:
+                for stage,signal,pos,cue in samples:
+                    out.write(json.dumps(dict(stage=stage,data=dict(short_pitch_goal=signal,
+                              ticks=[pos]*5,head_cue=cue)))+'\n')
+            self.assertEqual(small_target_response(path),[15,-1])
