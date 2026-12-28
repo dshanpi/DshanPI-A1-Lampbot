@@ -736,6 +736,37 @@ class ContactSceneTest(unittest.TestCase):
         self.assertGreater(offsets[0],5.)
         self.assertLess(offsets[0],7.)
 
+    def test_wrist_preload_withdrawal_does_not_reverse_advancing_target(self):
+        for direction in (-1.,1.):
+            for braking in (False,True):
+                arm=Arm()
+                arm.goal=HIGH[:]
+                arm.update()
+                c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+                show=FromLook(c,0.,'greet',60)
+                show.cue_path=None
+                show.pitch_rate_peak=32.
+                show.face_speed=10.*direction
+                show.face_acceleration=(-8. if braking else 8.)*direction
+                show.subject_pitch_rate=12.*direction
+                show.pitch_shaft_rate=32.*direction
+                arm.feedback[3][0]=arm.pos[3]+int(7*direction)
+                show.pitch_lead=7.11*direction
+                show.pitch_lead_rate=-18.52*direction
+                start=show.pitch_lead
+                show.update_pitch_lead(.02,.05,13.*direction)
+                advance=direction*(show.pitch_lead-start+.02*show.face_speed)
+                if braking:
+                    self.assertLess(advance,0.)
+                else:
+                    self.assertGreaterEqual(advance,.0999)
+                    self.assertGreaterEqual(direction*show.pitch_lead_rate,-5.)
+                    # In the measured positive turn the neutral was 2655 and
+                    # the fractional offset advanced from -62.4 to -62.2.
+                    old_goal=round(2655+direction*(-62.4)+start)
+                    new_goal=round(2655+direction*(-62.2)+show.pitch_lead)
+                    self.assertEqual(old_goal,new_goal)
+
     def test_wrist_running_bias_uses_recent_subject_motion_at_equal_planner_speed(self):
         a=Arm()
         a.goal=HIGH[:]

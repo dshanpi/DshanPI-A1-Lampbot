@@ -414,12 +414,24 @@ class FromLook(Show):
                 weight=max(0.,min(1.,(ahead-2.)/4.))
                 deficit=sign*(self.face_speed-self.pitch_shaft_rate)
                 end+=sign*weight*max(-2.,min(4.,.16*deficit))
+            previous_lead=self.pitch_lead
             error=self.pitch_lead-end
             pole=19.
             decay=math.exp(-pole*dt)
             blend=self.pitch_lead_rate+pole*error
             self.pitch_lead=end+(error+blend*dt)*decay
             self.pitch_lead_rate=(self.pitch_lead_rate-pole*blend*dt)*decay
+            # When the shaft starts moving, the friction correction recedes.
+            # Do not let that withdrawal reverse an advancing face trajectory.
+            # Leave braking, intentional reversals and expressive poses alone.
+            if (not gentle and self.cue_path is None and not turning
+                    and sign*self.face_speed>=8. and sign*self.face_acceleration>=0.
+                    and sign*self.subject_pitch_rate>0. and sign*demand>0.
+                    and sign*previous_lead>0. and sign*self.pitch_lead>0.):
+                release_rate=-.5*abs(self.face_speed)
+                if sign*(self.pitch_lead-previous_lead)<release_rate*dt:
+                    self.pitch_lead=previous_lead+sign*release_rate*dt
+                    self.pitch_lead_rate=sign*max(release_rate,sign*self.pitch_lead_rate)
         else:
             self.pitch_lead_rate=0.
         bounded=max(-145.-self.face_offset,min(145.-self.face_offset,self.pitch_lead))
