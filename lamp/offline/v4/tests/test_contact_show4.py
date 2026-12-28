@@ -1,13 +1,30 @@
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
-from contact_show4 import FromLook, at_desk, daily_start, held_scan_return
+from contact_show4 import FromLook, at_desk, daily_start, held_scan_return, pan_acceleration
 from contact_rise4 import rolling_packet
 from simulate import Arm, image
 from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_pan_setting_restores_only_measured_acceleration_even_on_abort(self):
+        for original in (2,3,20):
+            memory=[original]
+            def read_byte(fd,axis,reg,size):
+                self.assertEqual((axis,reg,size),(1,41,1))
+                return bytes(memory)
+            def write_byte(fd,axis,op,data):
+                self.assertEqual((axis,op,data[0],len(data)),(1,3,41,2))
+                memory[0]=data[1]
+            with patch('contact_show4.read',read_byte),patch('contact_show4.request',write_byte):
+                with self.assertRaisesRegex(RuntimeError,'cancel'):
+                    with pan_acceleration(None,lambda:None,lambda *_:None):
+                        self.assertEqual(memory,[20])
+                        raise RuntimeError('cancel')
+            self.assertEqual(memory,[original])
+
     def test_recenter_requires_stationary_verified_scan_pose(self):
         q=[HIGH[0]+150,*HIGH[1:]]
         h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,
@@ -26,8 +43,8 @@ class ContactSceneTest(unittest.TestCase):
             previous=start[:]
             for tick in range(int(path.duration/.02)+15):
                 feedback=[[q] for q in previous]
-                speed=80 if tick%8==0 else 0
-                changes,speeds=rolling_packet(path,tick*.02,1.,previous,feedback,speed)
+                offset=4. if tick%8==0 else -4.
+                changes,speeds=rolling_packet(path,tick*.02,1.,previous,feedback,offset)
                 self.assertEqual(changes.keys(),speeds.keys())
                 self.assertNotIn(5,changes)
                 for axis,target in changes.items():

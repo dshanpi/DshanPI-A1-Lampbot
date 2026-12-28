@@ -149,21 +149,25 @@ def unload_excess(fd,cancelled,record):
     return True
 
 
-def rolling_packet(curve, clock, scale, previous, feedback, elbow_speed=None):
+def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.):
     """Keep a short reference ahead of the drive, at the joint's actual path speed."""
     lead=min(curve.duration,clock+.085*scale)
     predicted,velocity=curve.evaluate(lead)
     changes={}
     speeds={}
     for k,(value,v,old,r) in enumerate(zip(predicted,velocity,previous,feedback)):
-        if k==2 and elbow_speed is not None and v*(curve.finish[k]-curve.start[k])>0:
-            # Brake measured speed bursts as the joint breaks free. The
-            # velocity offset is bounded and never integrated.
+        if k==2 and v*(curve.finish[k]-curve.start[k])>0:
             fade=min(1.,abs(v)*scale/10.)
-            correction=max(-3.,min(3.,.08*(v*scale-elbow_speed)))*fade
+            correction=elbow_offset*fade
             lo,hi=sorted((old,curve.finish[k]))
             value=max(lo,min(hi,value+correction))
-        target=old+max(-3,min(3,round(value)-old))
+        delta=round(value)-old
+        if (k==2 and abs(delta)==1 and v*scale>=12 and
+                lead<curve.duration and abs(curve.finish[k]-old)>3):
+            # Stream two-count spans at cruise. The drive interpolates them
+            # at the path speed instead of restarting on each integer count.
+            continue
+        target=old+max(-3,min(3,delta))
         if old==target:
             continue
         # Catch up only a lagging internal reference. Loaded encoder offsets
@@ -201,6 +205,7 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
     no_progress=None
     best=h['ticks'][2]
     shoulder_origin=h['ticks'][1]
+    elbow_bias=h['ticks'][2]-q[2]
     elbow_speed=0.
     last_elbow=h['ticks'][2]
     while True:
@@ -209,11 +214,10 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
         last=t
         h=capture('coordinated')
         p=h['ticks']
-        if .008<=dt<=.065:
-            elbow_speed+=(p[2]-last_elbow-elbow_speed*dt)/(.055+dt)
-        else:
-            elbow_speed=0.
-        last_elbow=p[2]
+        if rolling:
+            elbow_speed=(elbow_speed+(p[2]-last_elbow-elbow_speed*dt)/(.055+dt)
+                         if .008<=dt<=.065 else 0.)
+            last_elbow=p[2]
         guard(h['torque_on']==[1]*5 and h['actual_caps']==caps and h['raw_goals']==q,'unexpected hold')
         guard(all(abs(p[k]-q[k])<=(18 if full else 7) for k in (0,4)), 'pan or roll tracking error')
         guard(dt<.24, 'control feedback gap')
@@ -274,7 +278,18 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
         scale=min(speed,scale+2.5*dt) if rolling else speed
         clock+=min(dt,.065)*scale
         if rolling and scale>0:
-            changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],elbow_speed)
+            pose,velocity=curve.evaluate(clock)
+            residual=p[2]-pose[2]
+            if abs(velocity[2])*scale<10 or dt>.065:
+                elbow_bias=residual
+            else:
+                elbow_bias+=dt/(dt+.27)*(residual-elbow_bias)
+            # Remove the slowly changing gravity offset. A brief encoder
+            # advance then softens the drive's spring-like position response.
+            offset=max(-4.,min(4.,.85*(residual-elbow_bias)))
+            if velocity[2]<0:
+                offset=max(-3.,min(3.,.08*(velocity[2]*scale-elbow_speed)))
+            changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset)
             if changes:
                 cancelled()
                 sync_positions(fd,changes,speeds)

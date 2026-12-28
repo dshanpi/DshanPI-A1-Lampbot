@@ -3,6 +3,41 @@ import math
 
 from center_follow import CenterFollow, LEFT, RIGHT, MAX_A, MAX_J, MAX_V, s_curve
 from lamp_arm import clamp
+from pan_damping import PanCompliance
+
+
+class TravelPan(PanCompliance):
+    """Retain the floating path and advance the servo reference in travel direction."""
+    def step(self,a,t,path):
+        prior=self.path
+        stamp=self.stamp
+        prior_pos=getattr(self,'measured_pan',a.pos[0])
+        self.measured_pan=a.pos[0]
+        q=super().step(a,t,path)
+        if prior is None or stamp is None or not .010<=t-stamp<=.040:
+            self.rate=0.
+            return q
+        delta=path-prior
+        if abs(delta)<.03:return q
+        # The drive needs a target ahead of its moving internal reference.
+        # Bound the lead and never reverse the command to apply damping.
+        speed=delta/(t-stamp)
+        dt=t-stamp
+        previous_rate=getattr(self,'rate',0.)
+        self.rate=previous_rate+(a.pos[0]-prior_pos-previous_rate*dt)/(.070+dt)
+        if speed>0:
+            # On this assembly the increasing-count sweep already tracks
+            # well. Additional velocity correction made it less even.
+            return clamp(q,a.goal[0],min(LEFT,a.goal[0]+2))
+        lead=clamp(.085*speed,-2.5,2.5)
+        old=a.goal[0]
+        # In the slower direction, blend measured speed damping into the
+        # normal position compensation as the sweep reaches cruise speed.
+        blend=clamp((abs(speed)-30.)/14.,0.,1.)
+        trim=clamp(.10*(speed-self.rate),-3.,3.)
+        q=round(path+lead+(1.-blend)*trim+blend*(q-path))
+        q=clamp(q,old-2,old)
+        return clamp(q,RIGHT,LEFT)
 
 
 def edge_speed(distance):
@@ -17,6 +52,7 @@ def edge_speed(distance):
 class PanFollow(CenterFollow):
     def reset(self):
         super().reset()
+        self.servo_filter=TravelPan()
         self.invalid_stamp = -math.inf
         self.remaining = math.inf
         self.loss = None
@@ -77,13 +113,19 @@ class PanFollow(CenterFollow):
         cap = min(allowed, end)
         lo = -min(cap, edge_speed(goal - RIGHT))
         hi = min(cap, edge_speed(LEFT - goal))
-        lost = (self.invalid_stamp > self.stamp or self.last - self.stamp >= .21
-                or self.last - self.received >= .11)
-        self.brake = ('loss' if lost else 'timeout' if end < MAX_V else
+        age=self.last-self.stamp
+        gap=self.invalid_stamp>self.stamp or self.last-self.received>=.11
+        lost=(age>=.21 or self.last-self.received>=.17 or
+              (gap and (abs(self.velocity)>=30. or self.loss is not None)))
+        self.brake = ('loss' if lost else 'gap' if gap else 'timeout' if end < MAX_V else
                       'edge' if desired < lo or desired > hi else '')
         if not lost:
             self.loss = None
-        if not apply or lost:
+        if gap and not lost:
+            # One missing camera frame supplies no new target. Ease the
+            # existing velocity towards rest without restarting the S ramp.
+            self.request=self.velocity*math.exp(-dt/.095)
+        elif not apply or lost:
             self.request = 0.
         else:
             desired = clamp(desired, lo, hi)
@@ -93,12 +135,15 @@ class PanFollow(CenterFollow):
         v, acc = s_curve(self.velocity, self.acceleration, self.request, dt)
         if lost:
             v, acc = self._brake_loss(dt, v, acc)
+        elif gap:
+            v=clamp(v,min(0.,self.velocity),max(0.,self.velocity))
+            if v==self.velocity:acc=0.
         self.velocity, self.acceleration = v, acc
 
         # Same three-tick packet, feedback and calibration backstops as V3.
         if getattr(a, 'pan_acc', None) == 20 and not a.hold and lag < 15 and internal < 8:
             path = self.servo_filter.path
-            if path is None or abs(path - goal) > 3:
+            if path is None or abs(path - goal) > 6:
                 path = goal
             q = self.servo_filter.step(a, self.last, clamp(path + v * dt, RIGHT, LEFT))
             self.fraction = 0.

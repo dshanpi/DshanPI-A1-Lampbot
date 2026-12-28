@@ -1,12 +1,15 @@
 """Hand off from the loaded lift to the normal camera and lighting scene."""
 import time
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 from lamp_arm import Arm, guard, load, pack, store
 from light_program import select
 from powerwatch4 import IDS, sample
 from pan_damping import PanCompliance
+from pan4 import TravelPan
 from scene4 import Show
-from servo import sync_positions
+from servo import SceneSpeeds, read, request, sync_positions
 from start4 import dispatch
 from trajectory4 import CAPS, Curve, DESK, HIGH, LEFT, LOOK, READ, RIGHT, diff
 from witness4 import WitnessArm, WitnessSession
@@ -18,6 +21,36 @@ def look_entry(h):
           all(not r[4] and not r[5] for r in h['feedback']), 'look trim entry')
 
 
+def pan_speed_word(velocity,goal,reference,target):
+    direction=1 if target>goal else -1
+    lag=max(0,direction*(goal-reference))
+    speed=abs(velocity)
+    if velocity>0:
+        return CAPS[1]
+    if speed<=32:
+        return min(CAPS[1],max(6,round(speed+4*max(0,lag-3))))
+    return min(CAPS[1],max(8,round(1.12*speed+5*lag+3)))
+
+
+@contextmanager
+def pan_acceleration(fd,cancelled,record):
+    """Change only ID 1's volatile acceleration byte; restore its measured value."""
+    cancelled()
+    before=read(fd,1,41,1)
+    guard(before in (bytes([2]),bytes([3]),bytes([20])),'unexpected pan acceleration')
+    try:
+        if before!=bytes([20]):
+            request(fd,1,3,[41,20])
+        guard(read(fd,1,41,1)==bytes([20]),'pan acceleration readback')
+        record('pan_acceleration',dict(prior=before[0],current=20))
+        yield
+    finally:
+        if before!=bytes([20]):
+            request(fd,1,3,[41,before[0]])
+        guard(read(fd,1,41,1)==before,'pan acceleration restore')
+        record('pan_acceleration_restored',dict(current=before[0]))
+
+
 class FromLook(Show):
     def accepts_extra_start(self,a):
         return diff(a.pos,LOOK)<=22 and diff(a.goal,HIGH)<=20
@@ -27,7 +60,7 @@ class FromLook(Show):
         self.elapsed=0.
         self.deadline=t
         self.arrival_speeds=None
-        self.scan_damping=PanCompliance()
+        self.scan_damping=TravelPan()
         self.scan_review_period=.020
         self.phase('waking',t)
         self.c.wake_at=t
@@ -39,22 +72,35 @@ class FromLook(Show):
         # Acquire the same twelve healthy full-bus frames at 100 Hz after
         # an isolated mild roll reading. Repeated/deeper dips use normal timing.
         fast=(isolated and axis==5 and 4.8<=volts<5.0 and
-              self.c.phase in ('scan','front') and self.path and
-              self.path.start[1:]==self.path.finish[1:]==self.a.goal[1:] and
+              ((self.c.phase=='notice' and diff(self.a.goal[1:],HIGH[1:])<=20) or
+               (self.c.phase in ('scan','front') and self.path and
+                self.path.start[1:]==self.path.finish[1:]==self.a.goal[1:])) and
               not (getattr(self.a,'last_anomaly',None) or {}).get('first_pass') and
               all(v>=5.1 and not moving for _,v,_,_,moving in samples) and
               all(not r[1] and not r[4] and not r[5] for r in self.a.feedback[1:]))
         self.scan_review_period=.010 if fast else .020
 
     def send(self,q,caps=CAPS):
+        endpoint=True
+        velocity=None
         if self.c.phase in ('scan','front') and self.path:
-            pan=self.scan_damping.step(self.a,self.last,q[0])
+            # Supply the fractional sample to the filter. Integer targets
+            # alone alternate between zero speed and one count per frame.
+            pose,rate=self.path.evaluate(self.elapsed+.020*self.scale)
+            nominal=pose[0]
+            velocity=rate[0]*self.scale
+            pan=self.scan_damping.step(self.a,self.last,q[0]+max(-.49,min(.49,nominal-q[0])))
             pan=max(min(LEFT,RIGHT,LOOK[0]),min(max(LEFT,RIGHT,LOOK[0]),pan))
             if q==self.path.finish:
                 pan=self.a.goal[0]+max(-3,min(3,q[0]-self.a.goal[0]))
-            accepted=super().send([pan,*q[1:]],caps)
-            return accepted and (q!=self.path.finish or pan==q[0])
-        return super().send(q,caps)
+                endpoint=pan==q[0]
+            q=[pan,*q[1:]]
+        elif self.c.phase=='notice':
+            velocity=self.follow.velocity
+        if velocity is not None and q[0]!=self.a.goal[0]:
+            caps=SceneSpeeds(caps)
+            caps[1]=min(caps[1],pan_speed_word(velocity,self.a.goal[0],self.a.feedback[0][0],q[0]))
+        return super().send(q,caps) and endpoint
 
     def returning(self,t):
         if abs(self.a.goal[0]-LOOK[0])>20:
@@ -71,6 +117,53 @@ def at_desk(h):
           'verified desktop position required')
 
 
+def pan_comparison(fd,capture,cancelled,record):
+    h=capture('pan_check_entry')
+    at_desk(h)
+    path=Curve(READ,[([READ[0]+d,*READ[1:]],v) for d,v in ((72,24),(0,24),(-72,48),(0,48))])
+    def run(label,tuned):
+        filt=TravelPan() if tuned else PanCompliance()
+        goal=READ[:]
+        clock=0.
+        last=time.monotonic()
+        stable=0
+        while stable<8:
+            t=time.monotonic()
+            h=capture(label)
+            guard(h['raw_goals']==goal and h['torque_on']==[1]*5 and
+                  diff(h['ticks'][1:],DESK[1:])<=22 and abs(h['ticks'][0]-goal[0])<=20 and
+                  h['load'][0]<168,'pan comparison tracking')
+            guard(t-last<.24,'pan comparison feedback gap')
+            clock+=min(.035,t-last)
+            last=t
+            pose,velocity=path.evaluate(clock)
+            record(label+'_sample',dict(clock=clock,velocity=velocity[0],nominal=pose[0],
+                                         actual=h['ticks'][0],target=goal[0]))
+            arm=SimpleNamespace(goal=goal,pos=h['ticks'],feedback=h['feedback'],hold=False)
+            dest=filt.step(arm,t,pose[0] if tuned else round(pose[0]))
+            if clock>=path.duration:dest=READ[0]
+            dest=goal[0]+max(-3,min(3,dest-goal[0]))
+            guard(abs(dest-READ[0])<=75,'pan comparison range')
+            if dest!=goal[0]:
+                word=pan_speed_word(velocity[0],goal[0],h['feedback'][0][0],dest) if tuned else CAPS[1]
+                cancelled()
+                sync_positions(fd,{1:dest},SceneSpeeds({1:word}))
+                goal[0]=dest
+            settled=(clock>=path.duration and h['raw_goals']==READ and
+                     h['feedback'][0][0]==READ[0] and not h['feedback'][0][5])
+            stable=stable+1 if settled else 0
+            guard(clock<path.duration+2,'pan comparison settle')
+            time.sleep(max(.001,t+.020-time.monotonic()))
+        at_desk(h)
+    for trial in (1,2):
+        run('pan_ref_'+str(trial),False)
+        with pan_acceleration(fd,cancelled,record):
+            run('pan_new_'+str(trial),True)
+    h=capture('pan_check_arrived')
+    at_desk(h)
+    record('desk_verified',h)
+
+
 def daily_start(h):
     if h['raw_goals']==READ:
         at_desk(h)
@@ -85,7 +178,7 @@ def daily_start(h):
           all(not r[1] and not r[4] and not r[5] for r in h['feedback']),'settled lift corridor required')
 
 
-def daily(fd,previous,capture,cancelled,record):
+def lift_from_desk(fd,capture,cancelled,record):
     from contact_rise4 import coordinated
     from trajectory4 import desk_to_look
     h=capture('desktop_start')
@@ -104,11 +197,26 @@ def daily(fd,previous,capture,cancelled,record):
             pose=[round(x+(y-x)*u) for x,y in zip(a,b)]
             pose[2]=round(pickup[2]+(HIGH[2]-pickup[2])*elbow_fraction)
             return pose
-        first=support_cue(pickup,mid,.42,.06)
-        last=support_cue(mid,HIGH,.52,.93)
+        first=support_cue(pickup,mid,.50,.06)
+        last=support_cue(mid,HIGH,.46,.93)
         points=[(pickup,38),(first,70),(last,70),(HIGH,70)]
     coordinated(fd,h,capture,cancelled,record,Curve(h['raw_goals'],points),full=True,rolling=True)
+
+
+def daily(fd,previous,capture,cancelled,record):
+    lift_from_desk(fd,capture,cancelled,record)
     perform(fd,previous,capture,cancelled,record)
+
+
+def pitch_comparison(fd,capture,cancelled,record):
+    at_desk(capture('pitch_check_entry'))
+    lift_from_desk(fd,capture,cancelled,record)
+    h=capture('look_verified')
+    look_entry(h)
+    return_with_support(fd,capture('return_entry'),capture,cancelled,record)
+    h=capture('desktop_readback')
+    at_desk(h)
+    record('desk_verified',h)
 
 
 def desk_return(h):
@@ -152,10 +260,11 @@ def return_with_support(fd,h,capture,cancelled,record):
     q=h['raw_goals']
     # Change the wrist and shoulder support geometry first. The elbow keeps
     # its holding bias as the loaded lamp approaches its desktop orientation.
-    support=[round(a+.63*(b-a)) for a,b in zip(q,READ)]
-    support[2]=round(q[2]+.18*(READ[2]-q[2]))
+    support=[round(a+.64*(b-a)) for a,b in zip(q,READ)]
+    support[2]=round(q[2]+.20*(READ[2]-q[2]))
+    points=[(support,59),(READ,51)]
     try:
-        curve=Curve(q,[(support,46),(READ,40)])
+        curve=Curve(q,points)
         coordinated(fd,h,capture,cancelled,record,curve,full=True,pickup=True,pickup_gap=59,rolling=True)
     except RuntimeError as exc:
         if str(exc) in ('elbow high-drive window elapsed','elbow failed to break away',
@@ -252,16 +361,17 @@ def run_scene(fd,h,previous,capture,cancelled,record):
                 break
             guard(time.monotonic()<deadline,'camera startup: '+str(load('state.json').get('camera_fault')))
             time.sleep(.09)
-        arm=WitnessArm(fd,h,cancelled)
-        arm.retain_sensor_scan=True
-        scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
-        while not scene.finished:
-            t=time.monotonic()
-            scene.tick(current,target)
-            row=scene.report(time.monotonic())
-            record(row['phase'],row)
-            period=scene.show.scan_review_period if scene.show.confirm else .020
-            time.sleep(max(.001,t+period-time.monotonic()))
+        with pan_acceleration(fd,cancelled,record):
+            arm=WitnessArm(fd,h,cancelled)
+            arm.retain_sensor_scan=True
+            scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
+            while not scene.finished:
+                t=time.monotonic()
+                scene.tick(current,target)
+                row=scene.report(time.monotonic())
+                record(row['phase'],row)
+                period=scene.show.scan_review_period if scene.show.confirm else .020
+                time.sleep(max(.001,t+period-time.monotonic()))
         guard(scene.c.phase=='desk_handoff' and row['show_outcome'] in ('no_person','followed','lost_person'),
               'no scene return request')
         return_with_support(fd,capture('return_entry'),capture,cancelled,record)
