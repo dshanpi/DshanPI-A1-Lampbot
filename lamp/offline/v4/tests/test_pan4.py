@@ -3,10 +3,47 @@ import math
 import unittest
 from types import SimpleNamespace
 
-from pan4 import PanFollow, TravelPan, LEFT, RIGHT, MAX_A, MAX_J, MAX_V
+from pan4 import GAIN, PanFollow, TravelPan, WalkingPan, WalkingTravelPan, LEFT, RIGHT, MAX_A, MAX_J, MAX_V
 
 
 class TestPan(unittest.TestCase):
+    def test_walking_pan_continues_across_crawl_speed_without_countersteps(self):
+        a = SimpleNamespace(goal=[2100], pos=[2100], feedback=[[2100]], hold=False)
+        filt = WalkingTravelPan()
+        path = 2100.
+        tick = 0
+        for direction in (1, -1):
+            for speed in (4, 12, 18, 19, 24, 60, 100, 24, 18, 12, 0):
+                for _ in range(15):
+                    old = a.goal[0]
+                    path += .02*direction*speed
+                    q = filt.step(a, 1.+tick*.02, path)
+                    self.assertTrue(0 <= direction*(q-old) <= 3)
+                    if speed == 0:
+                        self.assertEqual(q, old)
+                    self.assertLessEqual(abs(path-q), 5.5)
+                    a.pos[0] = a.feedback[0][0] = a.goal[0] = q
+                    tick += 1
+
+    def test_walking_observer_filters_pixel_jitter_and_resets_after_loss(self):
+        f = WalkingPan()
+        landmark = ('nose', 270)
+        for i in range(60):
+            t = 1. + .06*i
+            bearing = 2100 + 4*i
+            pan = bearing + round(8*math.sin(.15*i))
+            jitter = 2 if i % 2 else -2
+            f.record(t, pan)
+            f.see(t, t, (landmark, GAIN*(pan-bearing) + jitter))
+            if i > 12:
+                self.assertAlmostEqual(f.world_rate, 4/.06, delta=8.)
+        f.see(t+.02, t, (landmark, -200.))
+        self.assertAlmostEqual(f.world_rate, 4/.06, delta=8.)
+        f.record(t+.6, pan)
+        f.see(t+.6, t+.6, (landmark, 0.))
+        self.assertEqual(f.world_rate, 0.)
+        self.assertEqual(f.world, pan)
+
     def test_low_speed_missing_frame_brakes_without_reversing(self):
         a=SimpleNamespace(goal=[2100],pos=[2100],feedback=[[2100]],hold=False,pan_acc=2)
         follow=PanFollow()

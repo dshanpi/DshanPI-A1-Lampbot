@@ -215,7 +215,14 @@ class FromLook(Show):
             velocity=self.follow.velocity
         if velocity is not None and q[0]!=self.a.goal[0]:
             caps=SceneSpeeds(caps)
-            caps[1]=min(caps[1],pan_speed_word(velocity,self.a.goal[0],self.a.feedback[0][0],q[0]))
+            goal=self.a.goal[0]
+            reference=self.a.feedback[0][0]
+            speed=pan_speed_word(velocity,goal,reference,q[0])
+            if self.c.phase=='notice' and velocity>0:
+                # Meter each packet at walking speed. Allow the reference
+                # to catch up in proportion to its measured following error.
+                speed=min(speed,round(1.12*velocity+3.+3.*max(0,goal-reference)))
+            caps[1]=min(caps[1],speed)
         return super().send(q,caps) and endpoint
 
     def waiting_pan(self,t):

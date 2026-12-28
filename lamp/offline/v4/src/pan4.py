@@ -210,11 +210,38 @@ class PanFollow(CenterFollow):
     def report(self):
         return dict(super().report(), control='PD-S4', brake=self.brake)
 
+class WalkingTravelPan(PanCompliance):
+    """A continuous velocity-dependent lead as the base changes direction."""
+    lead_limit=4.
+
+    def step(self,a,t,path):
+        previous=self.path
+        stamp=self.stamp
+        compensated=super().step(a,t,path)
+        goal=a.goal[0]
+        if stamp is None or not .010<=t-stamp<=.040:
+            return goal
+        velocity=(path-previous)/(t-stamp)
+        if abs(velocity)<.1:
+            return goal
+        # Carry the gear preload through the crawl/cruise transition.
+        # Ease it through zero on reversals without sending a counterstep.
+        lead=4.*math.tanh(velocity/23.)
+        offset=clamp(lead+.25*(compensated-round(path)),-self.lead_limit,self.lead_limit)
+        target=round(path+offset)
+        low,high=(goal,goal+3) if velocity>0 else (goal-3,goal)
+        return clamp(clamp(target,low,high),RIGHT,LEFT)
+
+
 class WalkingPan(PanFollow):
     """Tuned for the powered demo's 50 Hz loop and bounded synchronous pan writes."""
     max_speed=108.
     max_acceleration=184.
     max_jerk=960.
+
+    def reset(self):
+        super().reset()
+        self.servo_filter=WalkingTravelPan()
 
     def see(self,t,stamp,pair):
         before=self.stamp
@@ -225,25 +252,39 @@ class WalkingPan(PanFollow):
         # Estimate the target bearing at capture time, removing the turn of
         # the camera before differentiating successive positions.
         world=self.goal_at_frame-self.raw/GAIN
-        if previous_key!=self.key or before is None or stamp-before>.32 or not hasattr(self,'world'):
+        if previous_key!=self.key or before is None or stamp-before>.32 or self.hit_count<=1:
             self.world_rate=0.
+            self.world_acceleration=0.
+            self.world=world
         else:
             dt=stamp-before
-            measured=clamp((world-self.world)/dt,-150.,150.)
-            self.world_rate+=dt/(dt+.14)*(measured-self.world_rate)
-        self.world=world
+            # A pair of discrete observer poles keeps position and speed
+            # on one clock. A noisy landmark cannot flip the speed estimate
+            # as abruptly as differentiating two neighbouring frames.
+            pole=math.exp(-dt/.12)
+            predicted=self.world+self.world_rate*dt
+            residual=world-predicted
+            self.world=predicted+(1.-pole*pole)*residual
+            prior_rate=self.world_rate
+            self.world_rate=clamp(prior_rate+(1.-pole)**2*residual/dt,-150.,150.)
+            acceleration=clamp((self.world_rate-prior_rate)/dt,-140.,140.)
+            self.world_acceleration+=dt/(.22+dt)*(acceleration-self.world_acceleration)
 
     def _ramp(self,a,dt,desired,apply):
+        # Recentering uses the base controller's tighter path rebase window.
+        self.servo_filter.lead_limit=2.5 if self.recentering else 5.
         fresh=(not self.recentering and self.stamp is not None and
                self.last-self.stamp<=.30 and self.last-self.received<.19 and
                self.hit_count>=3 and hasattr(self,'world'))
         if fresh:
-            v=self.world_rate
+            v=self.world_rate+.28*self.world_acceleration
             feed=math.copysign(max(0.,abs(v)-6.),v)
             target=self.world+feed*min(.23,self.last-self.stamp+.10)
-            e=target-a.pos[0]
+            # Account for the part of the move already sent to the drive.
+            # Chasing the encoder alone adds another kick on reversals.
+            e=target-.5*(a.pos[0]+a.goal[0])
             # Add subject speed to the position correction so a person
             # crossing the centre does not cause a stop and restart.
-            desired=feed+3.3*e
+            desired=feed+2.25*e
             apply=abs(e)>4. or abs(feed)>6.
         return super()._ramp(a,dt,desired,apply)
