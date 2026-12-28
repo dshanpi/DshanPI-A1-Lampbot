@@ -226,10 +226,10 @@ class ContactSceneTest(unittest.TestCase):
             with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
                 with self.assertRaisesRegex(RuntimeError,'interrupt'):
                     with pan_start_force(None,lambda *_:None):
-                        self.assertEqual(memory[24],56 if eligible and writable else initial)
+                        self.assertEqual(memory[24],48 if eligible and writable else initial)
                         raise RuntimeError('interrupt')
             self.assertEqual(memory[24],initial)
-            self.assertEqual(writes,[56,initial] if eligible else [])
+            self.assertEqual(writes,[48,initial] if eligible else [])
 
     def test_base_start_force_retries_restore_after_a_serial_read_error(self):
         from contact_show4 import pan_start_force
@@ -244,7 +244,7 @@ class ContactSceneTest(unittest.TestCase):
             memory[data[0]]=writes[-1]
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with pan_start_force(None,lambda *_:None):
-                self.assertEqual(memory[24],56)
+                self.assertEqual(memory[24],48)
         self.assertEqual(writes[-2:],[16,16])
         self.assertEqual(memory[24],16)
 
@@ -259,7 +259,7 @@ class ContactSceneTest(unittest.TestCase):
         with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
             with self.assertRaisesRegex(RuntimeError,'cancel'):
                 with tracking_gains(None,lambda *_:None):
-                    self.assertEqual(settings,{1:[24,38,0],4:[44,32,0]})
+                    self.assertEqual(settings,{1:[36,64,1],4:[48,48,1]})
                     raise RuntimeError('cancel')
             self.assertEqual(settings,{1:[32,32,0],4:[32,32,0]})
             settings[4][1]=41
