@@ -7,7 +7,7 @@ export PYTHONPATH="$root/offline/v4/src:$root"
 cd "$root"
 case "$#/${1:-}" in
     0/) mode=--desk-demo ;;
-    1/--to-fold|1/--wake-check) mode=$1 ;;
-    *) echo "Usage: desk-demo [--to-fold | --wake-check]" >&2; exit 2 ;;
+    1/--to-fold|1/--wake-check|1/--fold-rise) mode=$1 ;;
+    *) echo "Usage: desk-demo [--to-fold | --wake-check | --fold-rise]" >&2; exit 2 ;;
 esac
 exec /usr/bin/python3 offline/v4/src/desk_contact_start4.py "$mode"

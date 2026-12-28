@@ -32,6 +32,20 @@ class ContactSceneTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             fold_entry(h)
 
+    def test_fold_rise_tracks_elbow_past_final_goal_then_unwinds(self):
+        from contact_show4 import folded_look_curve
+        path=folded_look_curve()
+        previous=path.start[:]
+        minimum=previous[2]
+        for tick in range(int(path.duration/.02)+15):
+            changes,_=rolling_packet(path,tick*.02,1.,previous,[[n] for n in previous])
+            for axis,value in changes.items():
+                self.assertLessEqual(abs(previous[axis-1]-value),3)
+                previous[axis-1]=value
+            minimum=min(minimum,previous[2])
+        self.assertLessEqual(minimum,HIGH[2]-20)
+        self.assertEqual(previous,HIGH)
+
     def test_late_encoder_sample_only_refreshes_reverse_pan(self):
         arm=SimpleNamespace(pos=[2100])
         with patch('contact_show4.read',return_value=(2099).to_bytes(2,'little')) as reader:

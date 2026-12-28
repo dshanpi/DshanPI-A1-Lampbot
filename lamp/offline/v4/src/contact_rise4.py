@@ -156,11 +156,16 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.):
     changes={}
     speeds={}
     for k,(value,v,old,r) in enumerate(zip(predicted,velocity,previous,feedback)):
-        if k==2 and v*(curve.finish[k]-curve.start[k])>0:
+        if k==2 and abs(v)>1e-6:
             fade=min(1.,abs(v)*scale/10.)
             correction=elbow_offset*fade
-            lo,hi=sorted((old,curve.finish[k]))
-            value=max(lo,min(hi,value+correction))
+            # Stay on the local stroke. A balancing waypoint can legitimately
+            # pass the final angle before the wrist returns to the taught pose.
+            ahead=curve.evaluate(min(curve.duration,lead+.30))[0][k]
+            if v>0:
+                value=max(old,min(max(old,value,ahead),value+correction))
+            else:
+                value=min(old,max(min(old,value,ahead),value+correction))
         delta=round(value)-old
         if (k==2 and abs(delta)==1 and v*scale>=12 and
                 lead<curve.duration and abs(curve.finish[k]-old)>3):
@@ -180,7 +185,7 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.):
 
 
 def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,transfer=False,pickup=False,
-                pickup_gap=55,rolling=False):
+                pickup_gap=55,rolling=False,loaded_clock=False):
     arm=Arm.__new__(Arm)
     arm.fd,arm.ids=fd,IDS
     q=curve.start[:]
@@ -275,7 +280,14 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             # the required command. Reach the bounded reference at the
             # original curve speed; freeze the group there until it moves.
             speed=1. if gap[2]<pickup_gap else 0.
-        scale=min(speed,scale+2.5*dt) if rolling else speed
+        if loaded_clock:
+            # A held elbow carries a static encoder offset; crossing that offset
+            # should not abruptly brake and restart the other joints.
+            support_error=max(gap[1],gap[3],max(0,gap[2]-18))
+            speed=max(.32,min(1.,(50-support_error)/15.))
+            scale+=max(-1.8*dt,min(1.8*dt,speed-scale))
+        else:
+            scale=min(speed,scale+2.5*dt) if rolling else speed
         clock+=min(dt,.065)*scale
         if rolling and scale>0:
             pose,velocity=curve.evaluate(clock)
@@ -290,6 +302,12 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             if velocity[2]<0:
                 offset=max(-3.,min(3.,.08*(velocity[2]*scale-elbow_speed)))
             changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset)
+            if loaded_clock and 3 in changes and changes[3]<q[2]:
+                # Maintain supporting bias without winding up at a stationary
+                # encoder. Shoulder and wrist can still reach the next support.
+                changes[3]=min(q[2],max(changes[3],p[2]-55))
+                if changes[3]==q[2]:
+                    del changes[3],speeds[3]
             if changes:
                 cancelled()
                 sync_positions(fd,changes,speeds)

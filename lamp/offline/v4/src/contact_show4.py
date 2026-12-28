@@ -197,6 +197,59 @@ def fold_rise_check(fd,capture,cancelled,record,ascending):
     record('fold_verified',h)
 
 
+def folded_look_curve():
+    # Carry the elbow through the shoulder reversal without adding preload.
+    # Keep the wrist tucked until the forearm is up, then unwind into HIGH.
+    points=[([2016,1170,3069,2620,2649],38),
+            ([2016,1300,3048,2540,2649],37),
+            ([2016,1380,3015,2520,2649],33),
+            ([2016,1450,2970,2500,2649],30),
+            ([2016,1340,2970,2520,2649],36),
+            ([2016,1130,2970,2660,2649],40),
+            ([2016,1030,2970,2910,2649],35),
+            ([2016,1018,2970,3060,2649],35),
+            ([2016,1010,2945,3110,2649],27),
+            ([2016,985,2910,3170,2649],28),
+            ([2016,1000,2830,3190,2649],28),
+            ([2020,1080,2700,3100,2645],32),
+            ([2050,1130,2570,3120,2620],36),
+            ([2110,1175,2420,3135,2600],38),
+            ([2180,1200,2260,3145,2594],40),
+            ([2217,1200,2175,3160,2592],32),
+            ([2217,1260,2135,3090,2592],32),
+            ([2217,1380,2138,2900,2592],42),
+            ([2217,1450,2138,2780,2592],38),(HIGH,36)]
+    return Curve(FOLD,points)
+
+
+def forearm_check(fd,capture,cancelled,record):
+    from contact_rise4 import coordinated,unload_excess
+    h=capture('forearm_entry')
+    at_fold(h)
+    curve=folded_look_curve()
+    try:
+        coordinated(fd,h,capture,cancelled,record,curve,full=True,rolling=True,loaded_clock=True)
+    except RuntimeError as err:
+        if str(err) in ('elbow failed to break away','elbow high-drive window elapsed',
+                        'current or drive limit','excess group tracking error'):
+            unload_excess(fd,cancelled,record)
+        raise
+    h=capture('look_arrival')
+    look_entry(h)
+    record('look_verified',h)
+    # Leave the taught pose visible before starting the return stroke.
+    deadline=time.monotonic()+1.2
+    while time.monotonic()<deadline:
+        time.sleep(.08)
+        h=capture('look_hold')
+        look_entry(h)
+    return_with_support(fd,h,capture,cancelled,record)
+    h=capture('desk_arrival')
+    at_desk(h)
+    steady_light()
+    record('desk_verified',h)
+
+
 class PreviousReversePan(TravelPan):
     """Negative crawl command shipped in 2bed1fd, for the paired bench test."""
     def reverse_crawl(self,a,path,speed):
