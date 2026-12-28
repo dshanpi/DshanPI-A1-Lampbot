@@ -1,0 +1,167 @@
+{
+  "stable_start": 28.3973,
+  "stable_end": 30.3973,
+  "ticks": [
+    2323,
+    1643,
+    2043,
+    2727,
+    2592
+  ],
+  "peak_to_peak_ticks": [
+    0,
+    2,
+    3,
+    0,
+    0
+  ],
+  "samples": 39,
+  "within_software_bounds": true,
+  "name": "nod",
+  "label": "点头问好",
+  "stage": "draft",
+  "order": 4,
+  "source": "teach-path-1798180600321344784.jsonl",
+  "source_sha256": "ffbec914587407bd5da21d048a8f352983ad0bee0b5965c547b158665ade053b",
+  "frames": 605,
+  "segment_start": 0.0219,
+  "segment_end": 30.3973,
+  "ids": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "torque_enabled": false,
+  "replay_enabled": false,
+  "software_bounds": [
+    [
+      995,
+      2872
+    ],
+    [
+      940,
+      1810
+    ],
+    [
+      1960,
+      3110
+    ],
+    [
+      2280,
+      3230
+    ],
+    [
+      2440,
+      2710
+    ]
+  ],
+  "initial_ticks": [
+    2222,
+    1654,
+    1895,
+    2884,
+    2589
+  ],
+  "last_ticks": [
+    2323,
+    1643,
+    2042,
+    2727,
+    2592
+  ],
+  "all_samples_in_bounds": false,
+  "elbow_below_bound": {
+    "count": 32,
+    "first": 0.0219,
+    "last": 7.2055,
+    "min_ticks": 1895
+  },
+  "candidate_double_nod": [
+    {
+      "samples": 22,
+      "keyframes": [
+        [
+          10.8181,
+          2324,
+          1661,
+          2009,
+          2820,
+          2592
+        ],
+        [
+          11.219,
+          2324,
+          1642,
+          2107,
+          3008,
+          2592
+        ],
+        [
+          11.8705,
+          2323,
+          1646,
+          2062,
+          2718,
+          2592
+        ]
+      ],
+      "all_samples_in_bounds": true,
+      "wrist_range_deg": 26.19
+    },
+    {
+      "samples": 24,
+      "keyframes": [
+        [
+          11.9206,
+          2323,
+          1646,
+          2063,
+          2738,
+          2592
+        ],
+        [
+          12.3215,
+          2322,
+          1646,
+          2059,
+          3002,
+          2586
+        ],
+        [
+          13.0749,
+          2322,
+          1646,
+          2062,
+          2726,
+          2590
+        ]
+      ],
+      "all_samples_in_bounds": true,
+      "wrist_range_deg": 24.26
+    }
+  ],
+  "trajectory_extrema": [
+    [
+      2217,
+      2405
+    ],
+    [
+      1639,
+      1724
+    ],
+    [
+      1895,
+      2285
+    ],
+    [
+      2710,
+      3115
+    ],
+    [
+      2586,
+      2593
+    ]
+  ]
+}

@@ -1,0 +1,162 @@
+{
+  "stable_start": 47.1757,
+  "stable_end": 49.1757,
+  "ticks": [
+    2209,
+    1477,
+    2181,
+    2696,
+    2593
+  ],
+  "peak_to_peak_ticks": [
+    0,
+    0,
+    1,
+    0,
+    0
+  ],
+  "samples": 40,
+  "within_software_bounds": true,
+  "name": "search",
+  "label": "左右寻找目标",
+  "stage": "draft",
+  "order": 3,
+  "source": "teach-path-1798180486391889503.jsonl",
+  "source_sha256": "f8c30dc7b73952141887607b5931827510a6d7adc65aa8935d4c0f394ff62e15",
+  "frames": 979,
+  "segment_start": 0.0217,
+  "segment_end": 49.1757,
+  "ids": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "torque_enabled": false,
+  "replay_enabled": false,
+  "software_bounds": [
+    [
+      995,
+      2872
+    ],
+    [
+      940,
+      1810
+    ],
+    [
+      1960,
+      3110
+    ],
+    [
+      2280,
+      3230
+    ],
+    [
+      2440,
+      2710
+    ]
+  ],
+  "initial_pause": {
+    "stable_start": 1,
+    "stable_end": 5,
+    "ticks": [
+      2217,
+      1477,
+      2181,
+      2667,
+      2591
+    ],
+    "peak_to_peak_ticks": [
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    "samples": 79,
+    "within_software_bounds": true
+  },
+  "left": {
+    "t": 12.9292,
+    "ticks": [
+      2660,
+      1392,
+      2251,
+      2659,
+      2591
+    ],
+    "yaw_from_start_deg": 38.94,
+    "near_peak_s": [
+      12.6285,
+      13.1297
+    ]
+  },
+  "right": {
+    "t": 16.7455,
+    "ticks": [
+      1237,
+      1515,
+      2262,
+      2660,
+      2592
+    ],
+    "yaw_from_start_deg": -86.13,
+    "near_peak_s": [
+      16.5442,
+      17.1469
+    ]
+  },
+  "yaw_span_deg": 125.07,
+  "yaw_end_minus_start_deg": -0.7,
+  "intermediate_pause": {
+    "stable_start": 28.5,
+    "stable_end": 31.5,
+    "ticks": [
+      2274,
+      1471,
+      2226,
+      2694,
+      2592
+    ],
+    "peak_to_peak_ticks": [
+      2,
+      1,
+      2,
+      0,
+      0
+    ],
+    "samples": 59,
+    "within_software_bounds": true
+  },
+  "last_ticks": [
+    2209,
+    1477,
+    2182,
+    2696,
+    2593
+  ],
+  "all_samples_in_bounds": true,
+  "trajectory_extrema": [
+    [
+      1237,
+      2660
+    ],
+    [
+      1381,
+      1664
+    ],
+    [
+      2175,
+      2472
+    ],
+    [
+      2443,
+      2819
+    ],
+    [
+      2587,
+      2593
+    ]
+  ]
+}

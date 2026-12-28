@@ -1,0 +1,10 @@
+[Unit]
+Description=A1 desktop lamp controls
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/baiwen/a1-lamp
+ExecStart=/usr/bin/python3 /home/baiwen/a1-lamp/panel.py
+Restart=on-failure
+RestartSec=4

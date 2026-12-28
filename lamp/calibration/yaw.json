@@ -1,0 +1,8 @@
+{
+  "axis": [0.52, 0.85416626],
+  "frame_size": [640,360],
+  "pitch_goal": 2340,
+  "pan_ticks": [2004,2040,2007],
+  "flow_samples": [[3.592,5.729],[7.593,12.447],[11.206,18.422],[12.835,22.035],[-24.721,-42.482]],
+  "method": "median direction of coherent partial-travel background flows, sign verified on return"
+}

@@ -1,0 +1,74 @@
+import unittest
+from types import SimpleNamespace
+
+from contact_show4 import FromLook, at_desk, daily_start, held_scan_return
+from contact_rise4 import rolling_packet
+from simulate import Arm, image
+from trajectory4 import Curve, DESK, HIGH, LOOK, READ
+
+
+class ContactSceneTest(unittest.TestCase):
+    def test_recenter_requires_stationary_verified_scan_pose(self):
+        q=[HIGH[0]+150,*HIGH[1:]]
+        h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,
+               raw_goals=q,ticks=[q[0]-1,*LOOK[1:]],
+               feedback=[[v,0,0,0,0,0] for v in q])
+        self.assertTrue(held_scan_return(h))
+        h['feedback'][0][5]=1
+        self.assertFalse(held_scan_return(h))
+        h['feedback'][0][5]=0
+        h['ticks'][2]+=35
+        self.assertFalse(held_scan_return(h))
+
+    def test_rolling_lift_arrives_without_rewriting_stationary_roll(self):
+        for start,finish in ((READ,HIGH),(HIGH,READ)):
+            path=Curve(start,[(finish,50)])
+            previous=start[:]
+            for tick in range(int(path.duration/.02)+15):
+                feedback=[[q] for q in previous]
+                speed=80 if tick%8==0 else 0
+                changes,speeds=rolling_packet(path,tick*.02,1.,previous,feedback,speed)
+                self.assertEqual(changes.keys(),speeds.keys())
+                self.assertNotIn(5,changes)
+                for axis,target in changes.items():
+                    old=previous[axis-1]
+                    self.assertLessEqual(abs(target-old),3)
+                    self.assertGreater((target-old)*(finish[axis-1]-old),0)
+                    self.assertLessEqual(speeds[axis],74)
+                    previous[axis-1]=target
+            self.assertEqual(previous,finish)
+
+    def test_camera_branch_after_measured_look(self):
+        for person in (False,True):
+            with self.subTest(person=person):
+                arm=Arm()
+                arm.goal=HIGH[:]
+                arm.update()
+                controller=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,
+                                           pan_steps=0,greeted=False)
+                show=FromLook(controller,0.,'greet',12)
+                show.recheck(.01,4,4.6,[(ms,5.2,25,0,0) for ms in (33,61,86)])
+                phases=[]
+                for tick in range(1,6500):
+                    now=tick*.02
+                    arm.update()
+                    if not phases or controller.phase!=phases[-1]:
+                        phases.append(controller.phase)
+                    target=image(now,arm.pos[0],2200) if person and now>5 else {}
+                    show.tick(now,target)
+                    if show.finished:
+                        break
+                self.assertTrue(show.finished)
+                self.assertEqual(phases[0],'waking')
+                self.assertEqual(controller.phase,'desk_handoff')
+                self.assertEqual(controller.show_outcome,'followed' if person else 'no_person')
+                self.assertEqual('notice' in phases,person)
+
+    def test_restart_from_live_desktop(self):
+        h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,raw_goals=READ[:],
+               ticks=DESK[:],feedback=[[v,0,0,0,0,0] for v in READ])
+        at_desk(h)
+        daily_start(h)
+        h['torque_on'][2]=0
+        with self.assertRaises(RuntimeError):
+            daily_start(h)

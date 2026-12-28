@@ -1,0 +1,441 @@
+{
+  "stage": "offline_reference",
+  "replay_enabled": false,
+  "ids": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "software_bounds": [
+    [
+      995,
+      2872
+    ],
+    [
+      940,
+      1810
+    ],
+    [
+      1960,
+      3110
+    ],
+    [
+      2280,
+      3230
+    ],
+    [
+      2440,
+      2710
+    ]
+  ],
+  "total_frames": 5944,
+  "stages": [
+    {
+      "label": "正常桌面照明",
+      "metadata": "teach-1798179992864291766-01-lighting.json",
+      "raw": "teach-path-1798179992864291766.jsonl",
+      "frames": 2903,
+      "duration_s": 145.7272,
+      "end_ticks": [
+        2033,
+        1819,
+        2141,
+        3006,
+        2588
+      ],
+      "end_in_bounds": false,
+      "excluded_frames": 2150,
+      "outside_bounds": [
+        {
+          "first_index": 0,
+          "first_s": 0.0227,
+          "axes": [
+            2,
+            3
+          ],
+          "last_index": 46,
+          "last_s": 2.3289
+        },
+        {
+          "first_index": 412,
+          "first_s": 20.7009,
+          "axes": [
+            3
+          ],
+          "last_index": 842,
+          "last_s": 42.2958
+        },
+        {
+          "first_index": 901,
+          "first_s": 45.2554,
+          "axes": [
+            2,
+            3
+          ],
+          "last_index": 968,
+          "last_s": 48.617
+        },
+        {
+          "first_index": 1299,
+          "first_s": 65.2357,
+          "axes": [
+            2
+          ],
+          "last_index": 2902,
+          "last_s": 145.7272
+        }
+      ]
+    },
+    {
+      "label": "抬头看人",
+      "metadata": "teach-1798180385538736970-02-look-at-person.json",
+      "raw": "teach-path-1798180385538736970.jsonl",
+      "frames": 719,
+      "duration_s": 36.0661,
+      "end_ticks": [
+        2217,
+        1499,
+        2180,
+        2668,
+        2592
+      ],
+      "end_in_bounds": true,
+      "excluded_frames": 0,
+      "outside_bounds": []
+    },
+    {
+      "label": "左右寻找目标",
+      "metadata": "teach-1798180486391889503-03-search.json",
+      "raw": "teach-path-1798180486391889503.jsonl",
+      "frames": 979,
+      "duration_s": 49.1757,
+      "end_ticks": [
+        2209,
+        1477,
+        2181,
+        2696,
+        2593
+      ],
+      "end_in_bounds": true,
+      "excluded_frames": 0,
+      "outside_bounds": []
+    },
+    {
+      "label": "点头问好",
+      "metadata": "teach-1798180600321344784-04-nod.json",
+      "raw": "teach-path-1798180600321344784.jsonl",
+      "frames": 605,
+      "duration_s": 30.3973,
+      "end_ticks": [
+        2323,
+        1643,
+        2043,
+        2727,
+        2592
+      ],
+      "end_in_bounds": true,
+      "excluded_frames": 32,
+      "outside_bounds": [
+        {
+          "first_index": 0,
+          "first_s": 0.0219,
+          "axes": [
+            3
+          ],
+          "last_index": 15,
+          "last_s": 0.7736
+        },
+        {
+          "first_index": 40,
+          "first_s": 2.0271,
+          "axes": [
+            3
+          ],
+          "last_index": 45,
+          "last_s": 2.2784
+        },
+        {
+          "first_index": 63,
+          "first_s": 3.1834,
+          "axes": [
+            3
+          ],
+          "last_index": 64,
+          "last_s": 3.2337
+        },
+        {
+          "first_index": 88,
+          "first_s": 4.4403,
+          "axes": [
+            3
+          ],
+          "last_index": 88,
+          "last_s": 4.4403
+        },
+        {
+          "first_index": 137,
+          "first_s": 6.9038,
+          "axes": [
+            3
+          ],
+          "last_index": 143,
+          "last_s": 7.2055
+        }
+      ]
+    },
+    {
+      "label": "回归桌面照明",
+      "metadata": "teach-1798180696538743783-05-return-lighting.json",
+      "raw": "teach-path-1798180696538743783.jsonl",
+      "frames": 738,
+      "duration_s": 37.02,
+      "end_ticks": [
+        2080,
+        1744,
+        2044,
+        3171,
+        2592
+      ],
+      "end_in_bounds": true,
+      "excluded_frames": 102,
+      "outside_bounds": [
+        {
+          "first_index": 245,
+          "first_s": 12.3213,
+          "axes": [
+            2,
+            3
+          ],
+          "last_index": 346,
+          "last_s": 17.3926
+        }
+      ]
+    }
+  ],
+  "reference_windows_only": [
+    {
+      "stage": 1,
+      "from_s": 56.5,
+      "to_s": 59,
+      "samples": 50,
+      "ticks_at_start": [
+        2034,
+        1809,
+        2131,
+        3001,
+        2592
+      ],
+      "ticks_at_end": [
+        2034,
+        1809,
+        2131,
+        3001,
+        2592
+      ]
+    },
+    {
+      "stage": 2,
+      "from_s": 6.5,
+      "to_s": 17,
+      "samples": 209,
+      "ticks_at_start": [
+        2068,
+        1731,
+        2093,
+        3003,
+        2593
+      ],
+      "ticks_at_end": [
+        2217,
+        1502,
+        2171,
+        2668,
+        2592
+      ]
+    },
+    {
+      "stage": 3,
+      "from_s": 11,
+      "to_s": 23.5,
+      "samples": 249,
+      "ticks_at_start": [
+        2223,
+        1456,
+        2200,
+        2667,
+        2593
+      ],
+      "ticks_at_end": [
+        2277,
+        1460,
+        2235,
+        2666,
+        2589
+      ]
+    },
+    {
+      "stage": 4,
+      "from_s": 10.8,
+      "to_s": 13.1,
+      "samples": 46,
+      "ticks_at_start": [
+        2324,
+        1661,
+        2009,
+        2820,
+        2592
+      ],
+      "ticks_at_end": [
+        2322,
+        1646,
+        2062,
+        2726,
+        2590
+      ]
+    },
+    {
+      "stage": 5,
+      "from_s": 35.02,
+      "to_s": 37.02,
+      "samples": 40,
+      "ticks_at_start": [
+        2081,
+        1745,
+        2044,
+        3171,
+        2592
+      ],
+      "ticks_at_end": [
+        2080,
+        1745,
+        2044,
+        3171,
+        2592
+      ]
+    }
+  ],
+  "lighting_candidate": [
+    2080,
+    1744,
+    2044,
+    3171,
+    2592
+  ],
+  "look_candidate": [
+    2217,
+    1499,
+    2180,
+    2668,
+    2592
+  ],
+  "search_turns": [
+    {
+      "t": 12.9292,
+      "ticks": [
+        2660,
+        1392,
+        2251,
+        2659,
+        2591
+      ],
+      "yaw_from_start_deg": 38.94,
+      "near_peak_s": [
+        12.6285,
+        13.1297
+      ]
+    },
+    {
+      "t": 16.7455,
+      "ticks": [
+        1237,
+        1515,
+        2262,
+        2660,
+        2592
+      ],
+      "yaw_from_start_deg": -86.13,
+      "near_peak_s": [
+        16.5442,
+        17.1469
+      ]
+    }
+  ],
+  "greeting": [
+    {
+      "samples": 22,
+      "keyframes": [
+        [
+          10.8181,
+          2324,
+          1661,
+          2009,
+          2820,
+          2592
+        ],
+        [
+          11.219,
+          2324,
+          1642,
+          2107,
+          3008,
+          2592
+        ],
+        [
+          11.8705,
+          2323,
+          1646,
+          2062,
+          2718,
+          2592
+        ]
+      ],
+      "all_samples_in_bounds": true,
+      "wrist_range_deg": 26.19
+    },
+    {
+      "samples": 24,
+      "keyframes": [
+        [
+          11.9206,
+          2323,
+          1646,
+          2063,
+          2738,
+          2592
+        ],
+        [
+          12.3215,
+          2322,
+          1646,
+          2059,
+          3002,
+          2586
+        ],
+        [
+          13.0749,
+          2322,
+          1646,
+          2062,
+          2726,
+          2590
+        ]
+      ],
+      "all_samples_in_bounds": true,
+      "wrist_range_deg": 24.26
+    }
+  ],
+  "sha256": {
+    "teach-1798179992864291766-01-lighting.json": "c1da98f0db6bc56e47ebcbec12182ea3b1ed72d7b42c09e133825de774701017",
+    "teach-path-1798179992864291766.jsonl": "57370a29eab05abb2d37ca7f5aca9812b418869518cfa49a190bf73ba8284a23",
+    "teach-1798180385538736970-02-look-at-person.json": "25a083a2f349387f4e405982b20d7fac4dec8376ab5b474456a55e6464829826",
+    "teach-path-1798180385538736970.jsonl": "157bd02e8c562960bf57405b3ebb4ca99b68067b329cef53b5307cce65d7f500",
+    "teach-1798180486391889503-03-search.json": "081e637347525547f6e94c0b827874e108b4654798cf67d2b2f780e49b3d5c55",
+    "teach-path-1798180486391889503.jsonl": "f8c30dc7b73952141887607b5931827510a6d7adc65aa8935d4c0f394ff62e15",
+    "teach-1798180600321344784-04-nod.json": "b255ac4c9dc1d791a49aa8a71180204fc0175b8e0584f736957f582a915fb8a4",
+    "teach-path-1798180600321344784.jsonl": "ffbec914587407bd5da21d048a8f352983ad0bee0b5965c547b158665ade053b",
+    "teach-1798180696538743783-05-return-lighting.json": "1c26c4b57ad1d3954ffecdb2a62e401d787696067365b273b9994521845f7740",
+    "teach-path-1798180696538743783.jsonl": "184f82fe3fbe48a853cb29d694c214844e66c0154d6122d2f0ad5de8d3ce7fe7"
+  }
+}

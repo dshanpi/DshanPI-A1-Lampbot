@@ -1,0 +1,33 @@
+{
+  "name": "manual_pan_range",
+  "viewpoint": "user_facing_lamp",
+  "axis_id": 1,
+  "source_files": [
+    "follow-left-1798164889.json",
+    "follow-center-1798164817.json",
+    "follow-right-1798164938.json"
+  ],
+  "ticks_per_turn": 4096,
+  "ticks": {
+    "left": 2953,
+    "center": 2019,
+    "right": 894
+  },
+  "degrees_from_center": {
+    "left": 82.08984375,
+    "center": 0,
+    "right": -98.876953125
+  },
+  "span_ticks": 2059,
+  "span_degrees": 180.966796875,
+  "calibrated_range": [
+    819,
+    3404
+  ],
+  "margin_to_calibration_ticks": {
+    "left": 451,
+    "right": 75
+  },
+  "applied": false,
+  "replay_enabled": false
+}

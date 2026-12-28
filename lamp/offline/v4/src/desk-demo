@@ -1,0 +1,8 @@
+#!/bin/sh
+# Explicit one-shot demo from the held desk pose on this RK3576.
+set -eu
+root=/home/baiwen/a1-lamp
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export PYTHONPATH="$root/offline/v4/src:$root"
+cd "$root"
+exec /usr/bin/python3 offline/v4/src/desk_contact_start4.py --desk-demo

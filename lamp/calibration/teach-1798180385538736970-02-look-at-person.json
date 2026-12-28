@@ -1,0 +1,144 @@
+{
+  "stable_start": 34.0661,
+  "stable_end": 36.0661,
+  "ticks": [
+    2217,
+    1499,
+    2180,
+    2668,
+    2592
+  ],
+  "peak_to_peak_ticks": [
+    0,
+    1,
+    0,
+    0,
+    0
+  ],
+  "samples": 40,
+  "within_software_bounds": true,
+  "name": "look-at-person",
+  "label": "抬头看人",
+  "stage": "draft",
+  "order": 2,
+  "source": "teach-path-1798180385538736970.jsonl",
+  "source_sha256": "157bd02e8c562960bf57405b3ebb4ca99b68067b329cef53b5307cce65d7f500",
+  "frames": 719,
+  "segment_start": 0.0218,
+  "segment_end": 36.0661,
+  "ids": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "torque_enabled": false,
+  "replay_enabled": false,
+  "software_bounds": [
+    [
+      995,
+      2872
+    ],
+    [
+      940,
+      1810
+    ],
+    [
+      1960,
+      3110
+    ],
+    [
+      2280,
+      3230
+    ],
+    [
+      2440,
+      2710
+    ]
+  ],
+  "initial_pause": {
+    "stable_start": 1,
+    "stable_end": 5,
+    "ticks": [
+      2072,
+      1731,
+      2093,
+      3005,
+      2592
+    ],
+    "peak_to_peak_ticks": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "samples": 80,
+    "within_software_bounds": true
+  },
+  "earlier_pause": {
+    "stable_start": 17,
+    "stable_end": 24,
+    "ticks": [
+      2217,
+      1502,
+      2171,
+      2668,
+      2592
+    ],
+    "peak_to_peak_ticks": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "samples": 139,
+    "within_software_bounds": true
+  },
+  "last_ticks": [
+    2217,
+    1498,
+    2180,
+    2668,
+    2592
+  ],
+  "motion_delta": [
+    145,
+    -232,
+    87,
+    -337,
+    0
+  ],
+  "start_minus_lighting": [
+    39,
+    -88,
+    -48,
+    -1,
+    4
+  ],
+  "all_samples_in_bounds": true,
+  "trajectory_extrema": [
+    [
+      2066,
+      2225
+    ],
+    [
+      1496,
+      1732
+    ],
+    [
+      2083,
+      2265
+    ],
+    [
+      2443,
+      3009
+    ],
+    [
+      2586,
+      2594
+    ]
+  ]
+}

@@ -1,0 +1,19 @@
+[Unit]
+Description=A1 desk lamp with local RKNN presence and bounded pan
+After=systemd-udevd.service
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+User=baiwen
+WorkingDirectory=/home/baiwen/a1-lamp
+ExecStart=/home/baiwen/a1-lamp/runtime/bin/python -u /home/baiwen/a1-lamp/desk_lamp.py
+ExecStopPost=-/usr/local/bin/a1-lamp off
+TimeoutStopSec=7
+NoNewPrivileges=true
+PrivateTmp=true
+Restart=on-failure
+RestartSec=4s
+WatchdogSec=20s
+NotifyAccess=main
+[Install]
+WantedBy=multi-user.target

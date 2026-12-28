@@ -1,0 +1,358 @@
+#!/usr/bin/python3
+"""Local RK3576 controls. Commands are never replayed on boot."""
+import sys,os,json,time,subprocess,argparse,fcntl,secrets
+from pathlib import Path
+from contextlib import contextmanager
+ROOT=Path('/home/baiwen/a1-lamp')
+os.chdir(ROOT)
+os.environ.setdefault('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}')
+sys.path.insert(0,str(ROOT))
+from light_program import ACTIONS,TIMERS,select
+from moods import LABELS
+from link4 import STYLES,submit
+names=['rise','elbow','lift','assist','ease','center','probe','demo','home','smart','read','look','follow','standby','pause','left','right','stop','dark','release']
+def get(f):
+    try:return json.loads(Path(f).read_text())
+    except FileNotFoundError:return {}
+def put(f,c):
+    tmp=Path(f+'.'+str(os.getpid())+'.tmp')
+    tmp.write_text(json.dumps(c,indent=2)+'\n')
+    tmp.replace(f)
+
+@contextmanager
+def dispatch():
+    # Stop/off must be able to run during camera preflight and receipt waits.
+    # Serialize only the short request/options transactions.
+    with open('dispatch.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        yield
+def active(s):
+    return s.get('active') and abs(time.time()-s['at'])<1.5
+def head():
+    h=get('head-state.json')
+    return h.get('holding') and abs(time.time()-h['at'])<2
+def command(cmd,session,**extra):
+    obj=dict(session=session,cmd=cmd,seq=time.time_ns(),stamp=time.monotonic())
+    obj.update(extra)
+    put('scene-request.json',obj)
+    return obj
+def prepare(cmd,initial):
+    if get('scene-request.json')!=initial:raise SystemExit('动作已取消')
+    cfg=get('options.json')
+    if cmd in ('rise','elbow','center','probe','lift','assist','ease'):
+        cfg.update(mode='on',intent=cmd,track=False,preflight=0)
+        put('options.json',cfg)
+        return
+    cfg.update(mode='auto',intent=cmd,track=False,preflight=time.time())
+    put('options.json',cfg)
+    for _ in range(48):
+        if get('scene-request.json')!=initial:raise SystemExit('动作已取消')
+        during=get('scene-state.json')
+        if active(during) and during.get('phase') in ('recheck','thermal_review','fault_hold'):
+            raise SystemExit('关节保护中，摄像头已暂停。'+during.get('reason','等待复测'))
+        st=get('state.json')
+        if (st.get('mode')=='auto' and st.get('camera_open') and not st.get('camera_fault')
+                and st.get('at',0)>=cfg['preflight'] and 0<=time.monotonic()-get('target.json').get('stamp',0)<.6):return
+        time.sleep(.1)
+    raise SystemExit('未检测到新鲜画面，请检查摄像头和灯控服务')
+
+def scene(cmd,follow_seconds=None,resume_tracking=False):
+    initial=get('scene-request.json')
+    h=get('scene-state.json')
+    if follow_seconds is not None:
+        from loaded_cycle import held_transition,desk_hold,tracking_hold
+        from taught_flow import at_look,at_desk
+        from types import SimpleNamespace
+        if not (cmd=='smart' and active(h) and h['phase'] in ('read','pause') and h.get('actual_caps')==[900]*5 and h.get('cap6')==900):
+            raise SystemExit('延时演示需要从已上力的示教位启动')
+        a=SimpleNamespace(pos=h['ticks'],goal=h['goals'],torque=h['torque_on'],current_load=h['load'],hold={})
+        # A confirmed stop after acquiring a person may still be inside the
+        # taught look pose, but off the straight lift line by a small yaw.
+        look=(at_look(a.pos) and at_look(a.goal) and a.torque==[1]*5+[0]
+              and max(abs(x-y) for x,y in zip(a.pos,a.goal))<=20
+              and max(a.current_load)<205 and min(h['volts'])>=4.9 and max(h['temps'])<39)
+        # When camera capture timed out during return, require both measured
+        # and requested pose inside the taught desk envelope. The usual
+        # prepare() camera preflight must then supply a new, recent frame.
+        desk_retry=(h['reason']=='视觉服务中断，原位保持' and at_desk(a.pos) and at_desk(a.goal)
+            and a.torque==[1]*5+[0] and min(h['volts'])>=4.9 and max(h['temps'])<39
+            and all(abs(x-y)<=m for x,y,m in zip(a.pos,a.goal,(16,25,60,25,14)))
+            and all(v<=m for v,m in zip(a.current_load,(140,180,460,180,120))))
+        reviewed=h['reason']=='复测稳定，等待新指令' and (held_transition(a) or look)
+        if resume_tracking:
+            reviewed=(h['phase']=='pause' and h['reason']=='复测稳定，等待新指令' and tracking_hold(a)
+                      and max(h['temps'])<39 and min(h['volts'])>=4.9)
+            if not reviewed:raise SystemExit('未确认静止跟随姿势')
+        if not (desk_hold(a) or (h['phase']=='pause' and (reviewed or desk_retry)
+                and all(r[0]==g and r[4:]==[0,0] for r,g in zip(h['feedback'],h['goals'])))):
+            raise SystemExit('未在照明位或通过复测的静止抬头路径内')
+    if cmd in ('stop','dark'):
+        command(cmd,get('scene-request.json').get('session',''))
+        return
+    if head():raise SystemExit('手腕仍在托举，请先点击缓降并等到停止')
+    if active(h):
+        if cmd=='release':
+            if h['phase'] not in ('home','standby','pause','fault_hold','dark'):raise SystemExit('请先暂停并支撑灯头')
+            q=command(cmd,h['session'],supported=True)
+            for _ in range(25):
+                time.sleep(.1)
+                v=get('scene-state.json')
+                if v.get('phase')=='released' and v.get('seq')==q['seq']:
+                    from servo import bus,status
+                    with bus() as fd:
+                        states=[status(fd,i)['torque'] for i in range(1,7)]
+                    if not any(states):
+                        print('已确认六个舵机扭矩均关闭')
+                        return
+                    break
+            raise SystemExit('未确认完全卸力，请继续保持支撑')
+        if h['phase'] in ('recheck','thermal_review'):raise SystemExit('正在复测，保持原位，不重放指令')
+        if h['phase']=='fault_hold':raise SystemExit('保护已触发，无法继续运动。请先支撑灯头并检查设备')
+        if cmd=='smart' and h.get('goals',[0]*5)[2]>2650 and not h.get('table'):
+            from taught_flow import at_rest,taught_start
+            if at_rest(h.get('start',[])) and not taught_start(h['goals']):raise SystemExit('肩肘尚未展开到示教位置，已保留照明和扭矩，未重复上次受阻动作')
+        if cmd=='rise':
+            from look_hold import steady
+            if h['phase']!='pause' or not steady(h['ticks'],h['goals'],h['load']) or h['torque_on']!=[1]*5+[0] or h['actual_caps']!=[900]*5 or h['cap6']!=900 or min(h['volts'])<4.9 or h['temperature']>=38:raise SystemExit('抬头起点变化')
+        if cmd=='elbow':
+            from elbow_lift import eligible
+            if h['phase']!='pause' or not eligible(h['goals'],h['ticks']) or h['torque_on']!=[1]*5+[0] or max(h['load'])>=155 or min(h['volts'])<5 or h['temperature']>=38:raise SystemExit('当前不符合单独抬肘条件')
+        if cmd=='lift' and (not h.get('table') or h['phase']!='pause' or h['goals'][3]<=2340):raise SystemExit('不在桌面微抬起点')
+        if h.get('table') and cmd=='center' and not h.get('center_ready'):raise SystemExit('五轴展开路径不可用，保持肩肘')
+        if h.get('table') and not (cmd=='smart' and h.get('wrist_clear')) and cmd not in ('pause','probe','lift','ease','look') and not h.get('raised') and not (cmd=='center' and h.get('center_ready')):raise SystemExit('先完成抬头')
+        if cmd in ('assist','ease'):
+            if h['phase']!='pause':raise SystemExit('先停止运动')
+            from lamp_arm import mid_lift
+            if not mid_lift(h['goals']) and not (cmd=='ease' and h.get('table')):raise SystemExit('不在辅助区')
+        if cmd!='pause':
+            if cmd in ('home','standby'):
+                cfg=get('options.json')
+                cfg.update(mode='auto',intent=cmd,track=False,preflight=0)
+                put('options.json',cfg)
+            else:prepare(cmd,initial)
+            if get('scene-request.json')!=initial:raise SystemExit('已取消')
+        if cmd in ['left','right'] and h['phase'] not in ['follow','pause']:raise SystemExit('请先进入跟随姿势')
+        if cmd=='pause':
+            command(cmd,h['session'])
+            return
+        # Stamp at the beginning of final validation, before publishing the request.
+        started=time.monotonic()
+        time.sleep(.09)
+        current=get('scene-state.json')
+        if get('scene-request.json')!=initial:raise SystemExit('动作已取消')
+        if not active(current) or current['session']!=h['session'] or current['phase'] in ('fault_hold','recheck','thermal_review'):
+            raise SystemExit('关节反馈异常，未启动')
+        q=command(cmd,h['session'],stamp=started,follow_seconds=follow_seconds or 12,resume_tracking=resume_tracking)
+        for _ in range(30):
+            time.sleep(.05)
+            if get('scene-request.json')!=q:raise SystemExit('动作已取消')
+            v=get('scene-state.json')
+            if active(v) and v.get('session')==h['session'] and v.get('seq')==q['seq']:
+                expected='pause' if cmd in ('left','right') else cmd
+                if v.get('mode')!=expected or v.get('phase') in ('fault_hold','fault'):
+                    raise SystemExit('控制器未进入指定动作，'+v.get('reason','请检查设备'))
+                print('已确认',v['mode'],v['phase'])
+                return
+        if get('scene-request.json')==q:command('stop',h['session'])
+        raise SystemExit('未收到动作确认，已请求停止')
+    if cmd in ['rise','elbow','lift','assist','ease','left','right','pause','release']:raise SystemExit('当前无联动任务')
+    if subprocess.run(['systemctl','--user','is-active','--quiet','a1-lamp-scenes']).returncode==0:
+        raise SystemExit('控制进程忙，请查看状态')
+    from lamp_arm import Arm,bus
+    try:
+        with bus() as fd:a0=Arm(fd)
+    except Exception as e:raise SystemExit('未启动，请检查臂姿、供电和限位。'+str(e))
+    from lamp_arm import at_table
+    if at_table(a0.start) and cmd!='probe':raise SystemExit('灯头贴桌，先执行微抬')
+    if a0.retract and cmd not in ('center','smart','follow','read','look'):raise SystemExit('请先回到跟随中心')
+    if a0.compact:raise SystemExit('肘部靠近限位，无法使用肩肘联动。请在有支撑且无扭矩时展开到示教姿势')
+    prepare(cmd,initial)
+    token=secrets.token_hex(12)
+    if get('scene-request.json')!=initial:raise SystemExit('指令已取消')
+    command(cmd,token,start=a0.start,profile='compact' if a0.compact else 'taught')
+    subprocess.run(['systemd-run','--user','--collect','--unit=a1-lamp-scenes',
+         '--working-directory='+str(ROOT),'-p','TimeoutStopSec=15s','-p','StandardOutput=append:'+str(ROOT/'scenes.log'),
+         '-p','StandardError=inherit','/usr/bin/python3','-u','scenes.py',token],check=True)
+    for _ in range(55):
+        time.sleep(.1)
+        s=get('scene-state.json')
+        if s.get('session')==token:
+            if s['phase'] in ('fault','fault_hold'):raise SystemExit(s['reason'])
+            print(s['phase'])
+            return
+    command('stop',token)
+    raise SystemExit('未收到启动确认，已请求停止，请检查设备')
+def main():
+    p=argparse.ArgumentParser(description='智能台灯')
+    p.add_argument('mode',choices=['show4','auto','on','off','set','status','check','hello']+names+list(ACTIONS),nargs='?',default='status')
+    p.add_argument('-b','--brightness',type=int,choices=range(1,36))
+    p.add_argument('-c','--color',choices=['warm','white','cool','night'])
+    p.add_argument('--supported',action='store_true',help='仅确认灯头已由固定支撑承重后使用')
+    p.add_argument('--follow-seconds',type=int,metavar='12..60')
+    p.add_argument('--resume-tracking',action='store_true')
+    p.add_argument('--minutes',type=int,metavar='1..120')
+    p.add_argument('--style',choices=STYLES,help='greet 会起立、眨眼、找人并跟随，结束后回到桌面照明')
+    p.add_argument('--fold-first',action='store_true')
+    p.add_argument('--cold-start',action='store_true',help='现场启动已断力的折叠灯臂，起身后演示')
+    p.add_argument('--resume-inward',action='store_true',help='从已复核的退限保持位继续抬头并回桌')
+    p.add_argument('--resume-rise',action='store_true',help='从已复核的抬头保持位继续并回桌')
+    p.add_argument('--assist-elbow',action='store_true',help='保持肘部目标，用肩腕减载，确认编码器追近后抬头回桌')
+    p.add_argument('--assist-shoulder',action='store_true',help='在已撤回支撑位进行一次肩部靠近实测位置的减载试验，确认肘部跟上后抬头回桌')
+    p.add_argument('--pickup-assist',action='store_true',help='用短时起动力辅助肩肘腕从已测承重位抬头')
+    p.add_argument('--elbow-start-assist',action='store_true',help='coordinated elbow breakaway from held support')
+    p.add_argument('--coupled-lift',action='store_true',help='从肩腕已经实际内收的支点连续联动抬头')
+    p.add_argument('--watch-shoulder',action='store_true',help='在现场侧面观察肩部，从已确认的肘部承重位进行一次肩部内收测试')
+    p.add_argument('--optical-shoulder',action='store_true',help='用灯头相机和肩部反馈验证联动，接着起立、找人并回桌')
+    p.add_argument('--relieve-pitch',action='store_true',help='从已核验的肩腕支撑仅撤回肩部目标，并保持新腕位和扭矩')
+    p.add_argument('--shoulder-observed',action='store_true',help='已从侧面确认舵盘与上臂一起内收，复核肩部停位后继续')
+    p.add_argument('--after-cleanup',type=int,help='与旧版前台已确认的清理停止序号匹配')
+    a=p.parse_args()
+    resume_flags=('resume_inward','resume_rise','assist_elbow','assist_shoulder','watch_shoulder','optical_shoulder','relieve_pitch')
+    selected=[name for name in resume_flags if getattr(a,name)]
+    resume=bool(selected)
+    if a.shoulder_observed and not a.watch_shoulder:p.error('现场内收确认只能与肩部观察入口同时使用')
+    if a.optical_shoulder and a.style not in (None,'greet'):p.error('灯头相机验证使用 greet 演示')
+    if a.relieve_pitch and (a.style is not None or a.follow_seconds is not None):p.error('请单独使用肩部减偏差动作')
+    if a.after_cleanup is not None and not a.resume_rise:p.error('清理序号仅用于继续抬头')
+    assist=a.pickup_assist or a.coupled_lift or a.elbow_start_assist
+    if sum((a.pickup_assist,a.coupled_lift,a.elbow_start_assist))>1:p.error('请选择本次起动方式')
+    if assist and (a.mode!='show4' or resume or a.fold_first or a.cold_start or a.style not in (None,'greet')):
+        p.error('肩部起动辅助用于单次 greet 演示')
+    if a.mode!='show4' and (a.style or a.fold_first or a.cold_start or resume):p.error('仅供五轴演示使用')
+    if resume and (len(selected)!=1 or a.cold_start or a.fold_first or a.style not in (None,'lift-return','greet')):
+        p.error('请选择单一的续行动作与 lift-return 或 greet 风格')
+    if a.mode=='show4':
+        if a.color or a.brightness or a.resume_tracking or a.minutes is not None:p.error('请单独设置照明')
+        state=get('scene-state.json')
+        if assist or (state.get('controller')=='held-config4' and not (resume or a.cold_start or a.fold_first)
+                               and a.style in (None,'greet')):
+            sys.path.insert(0,str(ROOT/'offline/v4/src'))
+            from held_config4 import inspect,at_desk
+            if not assist and not at_desk(state):
+                raise SystemExit('灯臂停在承重位，尚未回到示教桌面位')
+            try:
+                kind='run-show'
+                if a.elbow_start_assist:
+                    kind='elbow-align-rise' if state.get('elbow_start_consumed') and state.get('config_protocol',0)>=6 else 'elbow-start-assist'
+                elif a.coupled_lift:kind='coupled-lift'
+                elif a.pickup_assist:kind='pickup-current-review' if state.get('assist_consumed') else 'pickup-assist'
+                action=inspect(kind,seconds=60 if a.follow_seconds is None else a.follow_seconds)
+            except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+                raise SystemExit(str(exc))
+            receipt=action['receipt']
+            print(json.dumps({k:receipt[k] for k in ('look_reached','show_outcome','desk_reached','reason','retained_ticks')
+                              if k in receipt},ensure_ascii=False))
+            if not receipt.get('desk_reached'):raise SystemExit('本轮未到达桌面照明位')
+            return
+        with open('control.lock','a') as lock:
+            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise SystemExit('已有操作正在进行，本次演示未启动。')
+            runner=submit
+            if a.cold_start or resume:
+                sys.path.insert(0,str(ROOT/'offline/v4/src'))
+                from start4 import attended
+                runner=attended
+            try:
+                kwargs=dict.fromkeys(selected,True)
+                if a.shoulder_observed:kwargs['shoulder_observed']=True
+                if a.after_cleanup is not None:kwargs['after_cleanup']=a.after_cleanup
+                result=runner(get,put,a.style or ('lift-return' if resume and not a.optical_shoulder else 'greet'),
+                              60 if a.follow_seconds is None else a.follow_seconds,a.fold_first,dispatch=dispatch,**kwargs)
+            except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+                raise SystemExit(str(exc))
+            if result.get('pitch_relieved'):
+                print('肩部已撤回到原支点，腕部保持新目标，五轴持续承重。')
+            elif result.get('support_restored'):
+                print('肩腕已回到原支撑目标，五轴保持扭矩。抬头和回桌尚未完成。')
+            elif result.get('show_outcome'):
+                outcome={'no_person':'未找到人','lost_person':'跟随后目标离开','followed':'人体跟随结束'}
+                print(outcome[result['show_outcome']]+'，已回到桌面照明，五轴保持扭矩。')
+            else:
+                print('五轴动作已接收',result['style'])
+        return
+    if a.mode in names and a.mode not in ('stop','pause','dark'):
+        raise SystemExit('本机使用五轴台灯配置。联动请用 deskctl show4。')
+    if a.minutes is not None and (a.mode not in TIMERS or not 1<=a.minutes<=120):p.error('专注或渐暗时长为 1–120 分钟')
+    if a.resume_tracking and not a.follow_seconds:p.error('恢复跟随需要指定秒数')
+    if a.follow_seconds is not None and (a.mode!='smart' or not 12<=a.follow_seconds<=60):p.error('请用 smart --follow-seconds 12..60')
+    if a.mode=='release' and not a.supported:p.error('请先放置固定支撑，确认承重后使用 release --supported')
+    if a.mode=='status':
+        print(json.dumps(dict(light=get('state.json'),arm=get('scene-state.json'),arm_active=bool(active(get('scene-state.json'))),head_active=bool(head())),indent=2,ensure_ascii=False))
+        return
+    if a.mode=='check':
+        from link4 import check_five
+        def read_five():
+            sys.path.insert(0,str(ROOT/'offline/v4/src'))
+            from powerwatch4 import identify,sample
+            from servo import bus
+            with bus() as fd:
+                identify(fd)
+                return sample(fd)
+        try:report=check_five(get('scene-state.json'),time.time(),read_five)
+        except (OSError,RuntimeError,ValueError) as exc:raise SystemExit('五轴读取失败。'+str(exc))
+        print(json.dumps(report,ensure_ascii=False,indent=2))
+        return
+    if a.mode in ('off','dark','stop','pause'):
+        with dispatch():
+            scene('dark' if a.mode in ('off','dark') else 'stop')
+            if a.mode=='dark':return
+            cfg=get('options.json')
+            if a.mode=='off':
+                cfg.update(mode='off',track=False,preflight=0,intent='off')
+                put('options.json',cfg)
+            elif cfg.get('mode')=='auto' or cfg.get('intent')=='hello':
+                cfg.update(mode='on',track=False,preflight=0,intent='on')
+                put('options.json',cfg)
+        return
+    with open('control.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if a.mode in ACTIONS:
+            h=get('scene-state.json')
+            held_light=(a.mode in ('normal','meet') and h.get('controller')=='held-config4' and
+                        h.get('phase')=='support_restored' and h.get('feedback_valid') and
+                        h.get('torque_on')==[1]*5)
+            if a.mode!='save-light' and h.get('active') and (not active(h) or
+                not held_light and h.get('phase') not in ('pause','read','fault_hold','recheck','dark','home','standby','center')):
+                raise SystemExit('动作期间保持当前灯效，请先停止动作')
+            cfg=get('options.json')
+            if a.brightness or a.color:raise SystemExit('请先单独设置要使用的灯色和亮度')
+            updated=select(cfg,a.mode,time.time(),a.minutes)
+            if a.mode=='save-light':
+                st=get('state.json')
+                if not (0<=time.time()-st.get('at',0)<2 and 1<=st.get('brightness',0)<=35 and st.get('color') in ('cool','warm','white','night')):
+                    raise SystemExit('请在灯亮时收藏')
+                updated['favorite']=[st['brightness'],st['color']]
+            put('options.json',updated)
+            print('灯光方案',a.mode)
+            return
+        if a.mode in names:
+            if a.color or a.brightness:p.error('请单独设置亮度或颜色')
+            before=get('scene-request.json')
+            try:scene(a.mode,a.follow_seconds,a.resume_tracking)
+            except SystemExit as e:
+                if a.mode in ('smart','read') and before==get('scene-request.json') and get('options.json')['mode']!='off':
+                    cfg=get('options.json')
+                    cfg.update(mode='on',intent='on',track=False,preflight=0)
+                    put('options.json',cfg)
+                    raise SystemExit(str(e)+'。已切换到原位照明，请检查设备。')
+                raise
+            return
+        cfg=get('options.json')
+        if a.mode=='set' and cfg.get('intent') in (*TIMERS,*LABELS):
+            cfg=select(cfg,'normal',time.time())
+        if a.mode=='hello':
+            h=get('scene-state.json')
+            if head() or h.get('active') and (not active(h) or h['phase'] not in ('fault_hold','pause','read','center','dark','standby','home')):
+                raise SystemExit('请先停止动作')
+            cfg.update(mode='on',intent='hello',track=False,preflight=0,hello_at=time.monotonic())
+        elif a.mode!='set':
+            h=get('scene-state.json')
+            if active(h) and not (a.mode=='on' and h['phase'] in ('fault_hold','recheck')):
+                scene('pause')
+            if head():raise SystemExit('旧版手腕程序仍在运行')
+            cfg.update(mode=a.mode,track=False,intent=a.mode,preflight=0)
+        if a.brightness:cfg['brightness']=a.brightness
+        if a.color:cfg['color']=a.color
+        put('options.json',cfg)
+        print('灯光',cfg['mode'],cfg['brightness'],cfg['color'])
+if __name__=='__main__':main()

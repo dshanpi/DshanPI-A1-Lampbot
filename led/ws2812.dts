@@ -1,0 +1,31 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "rockchip,rk3576";
+
+    fragment@0 {
+        target = <&uart4>;
+        __overlay__ {
+            status = "disabled";
+        };
+    };
+    fragment@1 {
+        target = <&spi2>;
+        __overlay__ {
+            #address-cells = <1>;
+            #size-cells = <0>;
+            status = "okay";
+            pinctrl-names = "default";
+            pinctrl-0 = <&spi2m1_csn0 &spi2m1_pins>;
+
+            ws2812@0 {
+                compatible = "dshanpi-a1,ws2812";
+                spi-max-frequency = <6670000>;
+                leds,number = <35>;
+                reg = <0>;
+                status = "okay";
+            };
+        };
+    };
+};

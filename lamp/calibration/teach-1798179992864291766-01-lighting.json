@@ -1,0 +1,122 @@
+{
+  "stable_start": 135,
+  "stable_end": 145.7272,
+  "ticks": [
+    2033,
+    1819,
+    2141,
+    3006,
+    2588
+  ],
+  "peak_to_peak_ticks": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "samples": 214,
+  "within_software_bounds": false,
+  "name": "lighting",
+  "label": "正常桌面照明",
+  "stage": "draft",
+  "order": 1,
+  "source": "teach-path-1798179992864291766.jsonl",
+  "source_sha256": "57370a29eab05abb2d37ca7f5aca9812b418869518cfa49a190bf73ba8284a23",
+  "frames": 2903,
+  "segment_start": 36,
+  "segment_end": 145.7272,
+  "ids": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "torque_enabled": false,
+  "replay_enabled": false,
+  "software_bounds": [
+    [
+      995,
+      2872
+    ],
+    [
+      940,
+      1810
+    ],
+    [
+      1960,
+      3110
+    ],
+    [
+      2280,
+      3230
+    ],
+    [
+      2440,
+      2710
+    ]
+  ],
+  "earlier_pause": {
+    "stable_start": 54,
+    "stable_end": 59,
+    "ticks": [
+      2034,
+      1809,
+      2131,
+      3001,
+      2592
+    ],
+    "peak_to_peak_ticks": [
+      0,
+      1,
+      1,
+      0,
+      0
+    ],
+    "samples": 99,
+    "within_software_bounds": true
+  },
+  "earlier_in_bounds_pause": {
+    "stable_start": 56.5,
+    "stable_end": 59,
+    "ticks": [
+      2034,
+      1809,
+      2131,
+      3001,
+      2592
+    ],
+    "peak_to_peak_ticks": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "samples": 50,
+    "within_software_bounds": true
+  },
+  "trajectory_extrema": [
+    [
+      2033,
+      2071
+    ],
+    [
+      1033,
+      1917
+    ],
+    [
+      1927,
+      3155
+    ],
+    [
+      2775,
+      3034
+    ],
+    [
+      2587,
+      2593
+    ]
+  ]
+}

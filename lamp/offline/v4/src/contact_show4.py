@@ -1,0 +1,275 @@
+"""Hand off from the loaded lift to the normal camera and lighting scene."""
+import time
+
+from lamp_arm import Arm, guard, load, pack, store
+from light_program import select
+from powerwatch4 import IDS, sample
+from pan_damping import PanCompliance
+from scene4 import Show
+from servo import sync_positions
+from start4 import dispatch
+from trajectory4 import CAPS, Curve, DESK, HIGH, LEFT, LOOK, READ, RIGHT, diff
+from witness4 import WitnessArm, WitnessSession
+
+
+def look_entry(h):
+    guard(h['torque_on']==h['locked']==[1]*5 and h['raw_goals']==HIGH and
+          h['actual_caps'] in ([240,360,480,300,300],[1000]*5) and diff(h['ticks'],LOOK)<=28 and
+          all(not r[4] and not r[5] for r in h['feedback']), 'look trim entry')
+
+
+class FromLook(Show):
+    def accepts_extra_start(self,a):
+        return diff(a.pos,LOOK)<=22 and diff(a.goal,HIGH)<=20
+
+    def lift(self,t):
+        guard(self.accepts_extra_start(self.a),'look not measured')
+        self.elapsed=0.
+        self.deadline=t
+        self.arrival_speeds=None
+        self.scan_damping=PanCompliance()
+        self.scan_review_period=.020
+        self.phase('waking',t)
+        self.c.wake_at=t
+
+    def recheck(self,t,axis,volts,samples):
+        isolated=not self.confirm
+        super().recheck(t,axis,volts,samples)
+        # In a pan-only scan all four carrying joints have fixed targets.
+        # Acquire the same twelve healthy full-bus frames at 100 Hz after
+        # an isolated mild roll reading. Repeated/deeper dips use normal timing.
+        fast=(isolated and axis==5 and 4.8<=volts<5.0 and
+              self.c.phase in ('scan','front') and self.path and
+              self.path.start[1:]==self.path.finish[1:]==self.a.goal[1:] and
+              not (getattr(self.a,'last_anomaly',None) or {}).get('first_pass') and
+              all(v>=5.1 and not moving for _,v,_,_,moving in samples) and
+              all(not r[1] and not r[4] and not r[5] for r in self.a.feedback[1:]))
+        self.scan_review_period=.010 if fast else .020
+
+    def send(self,q,caps=CAPS):
+        if self.c.phase in ('scan','front') and self.path:
+            pan=self.scan_damping.step(self.a,self.last,q[0])
+            pan=max(min(LEFT,RIGHT,LOOK[0]),min(max(LEFT,RIGHT,LOOK[0]),pan))
+            if q==self.path.finish:
+                pan=self.a.goal[0]+max(-3,min(3,q[0]-self.a.goal[0]))
+            accepted=super().send([pan,*q[1:]],caps)
+            return accepted and (q!=self.path.finish or pan==q[0])
+        return super().send(q,caps)
+
+    def returning(self,t):
+        if abs(self.a.goal[0]-LOOK[0])>20:
+            self.plan('front',[([LOOK[0],*self.a.goal[1:]],48)],t)
+        else:
+            self.phase('desk_handoff',t)
+            self.finished=True
+
+
+def at_desk(h):
+    guard(h['torque_on']==h['locked']==[1]*5 and h['raw_goals']==READ and
+          h['actual_caps']==[1000]*5 and diff(h['ticks'],DESK)<=22 and
+          all(not r[1] and not r[4] and not r[5] for r in h['feedback']),
+          'verified desktop position required')
+
+
+def daily_start(h):
+    if h['raw_goals']==READ:
+        at_desk(h)
+        return
+    # A stopped desk-to-look arc may be resumed from its settled measured
+    # reference. Use the wrist as path progress, not a stale action receipt.
+    q,p=h['raw_goals'],h['ticks']
+    u=(READ[3]-q[3])/(READ[3]-HIGH[3])
+    predicted=[round(a+(b-a)*u) for a,b in zip(READ,HIGH)]
+    guard(0<u<1 and diff(q,predicted)<=42 and diff(p,q)<=48 and
+          h['torque_on']==h['locked']==[1]*5 and h['actual_caps']==[1000]*5 and
+          all(not r[1] and not r[4] and not r[5] for r in h['feedback']),'settled lift corridor required')
+
+
+def daily(fd,previous,capture,cancelled,record):
+    from contact_rise4 import coordinated
+    from trajectory4 import desk_to_look
+    h=capture('desktop_start')
+    daily_start(h)
+    points=[(q,min(rate,50)) for q,rate in desk_to_look(h['raw_goals'])]
+    if h['raw_goals']==READ:
+        # Blend out the measured static holding offsets before the main lift.
+        # Keep the pickup inside the first span, including after a warm restart.
+        p=h['ticks']
+        pickup=[READ[0]+3,p[1]-23,p[2]-11,p[3]-14,READ[4]]
+        mid=points[0][0]
+        pickup=[max(min(a,b),min(max(a,b),v)) for a,b,v in zip(READ,mid,pickup)]
+        # The taught wrist leads the shoulder. Give the loaded elbow one
+        # faster central stroke without stopping at either support cue.
+        def support_cue(a,b,u,elbow_fraction):
+            pose=[round(x+(y-x)*u) for x,y in zip(a,b)]
+            pose[2]=round(pickup[2]+(HIGH[2]-pickup[2])*elbow_fraction)
+            return pose
+        first=support_cue(pickup,mid,.42,.06)
+        last=support_cue(mid,HIGH,.52,.93)
+        points=[(pickup,38),(first,70),(last,70),(HIGH,70)]
+    coordinated(fd,h,capture,cancelled,record,Curve(h['raw_goals'],points),full=True,rolling=True)
+    perform(fd,previous,capture,cancelled,record)
+
+
+def desk_return(h):
+    from lamp_arm import within
+    q,p=h['raw_goals'],h['ticks']
+    fraction=max(0.,(q[3]-HIGH[3])/(READ[3]-HIGH[3]))
+    expected=[round(a+(b-a)*fraction) for a,b in zip(HIGH,READ)]
+    guard(0<=fraction<1 and within(q) and within(p) and diff(q,expected)<=26 and
+          h['actual_caps']==[1000]*5 and h['torque_on']==h['locked']==[1]*5 and
+          diff(q,p)<=55 and not any(r[4] for r in h['feedback']),'outside demonstrated return')
+    return Curve(q,[(READ,32)])
+
+
+def held_scan_return(h):
+    q,p=h['raw_goals'],h['ticks']
+    return (min(LEFT,RIGHT)<=q[0]<=max(LEFT,RIGHT) and abs(p[0]-q[0])<=12 and
+            q[1:]==HIGH[1:] and diff(p[1:],LOOK[1:])<=22 and
+            h['actual_caps']==[1000]*5 and h['torque_on']==h['locked']==[1]*5 and
+            all(not r[1] and not r[4] and not r[5] for r in h['feedback']))
+
+
+def recenter_held_scan(fd,h,capture,cancelled,record):
+    from contact_rise4 import coordinated
+    q=h['raw_goals']
+    for _ in range(12):
+        h=capture('scan_return_check')
+        guard(held_scan_return(h) and h['raw_goals']==q and min(h['volts'])>=5.,
+              'scan hold changed before return')
+        time.sleep(.10)
+    if q[0]!=HIGH[0]:
+        coordinated(fd,h,capture,cancelled,record,Curve(q,[(HIGH,45)]),full=True,rolling=True)
+    return capture('return_centered')
+
+
+def return_with_support(fd,h,capture,cancelled,record):
+    from contact_rise4 import coordinated,unload_excess
+    desk_return(h)
+    if h['ticks'][2]-h['raw_goals'][2]>34:
+        unload_excess(fd,cancelled,record)
+        h=capture('return_relaxed')
+    q=h['raw_goals']
+    # Change the wrist and shoulder support geometry first. The elbow keeps
+    # its holding bias as the loaded lamp approaches its desktop orientation.
+    support=[round(a+.63*(b-a)) for a,b in zip(q,READ)]
+    support[2]=round(q[2]+.18*(READ[2]-q[2]))
+    try:
+        curve=Curve(q,[(support,46),(READ,40)])
+        coordinated(fd,h,capture,cancelled,record,curve,full=True,pickup=True,pickup_gap=59,rolling=True)
+    except RuntimeError as exc:
+        if str(exc) in ('elbow high-drive window elapsed','elbow failed to break away',
+                        'current or drive limit','excess group tracking error'):
+            unload_excess(fd,cancelled,record)
+        raise
+
+
+def steady_light():
+    with dispatch():
+        settings=select(load('options.json'),'normal',time.time())
+        settings['mode']='on'
+        store('options.json',settings)
+
+
+def ready_at_look(h):
+    guard(h['actual_caps']==[1000]*5 and h['torque_on']==h['locked']==[1]*5 and
+          diff(h['ticks'],LOOK)<=22 and diff(h['raw_goals'],HIGH)<=20 and
+          all(not r[1] and not r[4] and not r[5] for r in h['feedback']),
+          'prepared look hold changed')
+
+
+def perform(fd,previous,capture,cancelled,record):
+    h=capture('look_entry')
+    look_entry(h)
+    q=h['raw_goals'][:]
+    origin=h['ticks'][:]
+    bias=[max(-16,min(16,b-a)) for a,b in zip(origin,LOOK)]
+    curve=Curve(q,[([a+b for a,b in zip(q,bias)],20)])
+    start=time.monotonic()
+    stable=0
+    while stable<6:
+        h=capture('look_trim')
+        guard(h['torque_on']==[1]*5 and h['raw_goals']==q,'look target changed')
+        t=time.monotonic()-start
+        if diff(h['ticks'],LOOK)<=22 and all(not r[1] and not r[5] for r in h['feedback']):
+            stable+=1
+        else:
+            stable=0
+            target=curve.sample(t)
+            if target!=q:
+                guard(diff(target,q)<=3,'trim timing')
+                cancelled()
+                sync_positions(fd,{i:target[i-1] for i in IDS},{i:26 for i in IDS})
+                q=target
+        guard(t<curve.duration+.8,'look trim did not settle')
+        time.sleep(.027)
+    record('look_verified',h)
+    # The scene owner uses the stock runtime caps. The existing setpoints
+    # remain latched while each cap is restored and the support is read back.
+    arm=Arm.__new__(Arm)
+    arm.fd,arm.ids=fd,IDS
+    verified=h['ticks'][:]
+    for i in IDS:
+        h=capture('look_handoff')
+        guard(h['raw_goals']==q and h['torque_on']==[1]*5 and diff(h['ticks'],verified)<=5
+              and h['load'][i-1]+12<h['actual_caps'][i-1],'loaded cap handoff')
+        cancelled()
+        if h['actual_caps'][i-1]!=1000:
+            Arm.put(arm,i,48,pack(1000))
+    h=capture('look_handoff')
+    guard(diff(h['ticks'],LOOK)<=22 and h['raw_goals']==q and h['actual_caps']==[1000]*5,
+          'look changed during handoff')
+    run_scene(fd,h,previous,capture,cancelled,record)
+
+
+def run_scene(fd,h,previous,capture,cancelled,record):
+    claim=dict(seq=previous['seq'],session=previous['session'])
+    def current():
+        cancelled()
+        return claim
+    def target():
+        if scene.c.phase not in ('look','scan','notice'):
+            return {}
+        frame=load('target.json')
+        guard(0<=time.monotonic()-frame.get('stamp',-1)<.45,'missing live lamp camera')
+        return frame
+    with dispatch():
+        cancelled()
+        prior=load('options.json')
+        options=dict(prior,mode='auto',intent='show4',show4_style='greet',track=False,
+                     show4_token=claim['seq'],preflight=time.time())
+        store('options.json',options)
+    done=False
+    try:
+        deadline=time.monotonic()+12.
+        while True:
+            cancelled()
+            h=sample(fd)
+            ready_at_look(h)
+            record('camera_start',dict(h,controller='V4',light='full',mode='smart'))
+            frame=load('target.json')
+            if 0<=time.monotonic()-frame.get('stamp',-1)<.45:
+                break
+            guard(time.monotonic()<deadline,'camera startup: '+str(load('state.json').get('camera_fault')))
+            time.sleep(.09)
+        arm=WitnessArm(fd,h,cancelled)
+        arm.retain_sensor_scan=True
+        scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
+        while not scene.finished:
+            t=time.monotonic()
+            scene.tick(current,target)
+            row=scene.report(time.monotonic())
+            record(row['phase'],row)
+            period=scene.show.scan_review_period if scene.show.confirm else .020
+            time.sleep(max(.001,t+period-time.monotonic()))
+        guard(scene.c.phase=='desk_handoff' and row['show_outcome'] in ('no_person','followed','lost_person'),
+              'no scene return request')
+        return_with_support(fd,capture('return_entry'),capture,cancelled,record)
+        h=capture('desktop_readback')
+        at_desk(h)
+        done=True
+        record('desk_verified',dict(h,show_outcome=row['show_outcome']))
+    finally:
+        with dispatch():
+            if load('options.json')==options:
+                store('options.json',dict(select(prior,'normal',time.time()),mode='on') if done else prior)

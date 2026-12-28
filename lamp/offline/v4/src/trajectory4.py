@@ -1,0 +1,159 @@
+"""Five-axis trajectory primitives. No I/O. Time is seconds, angles are encoder ticks."""
+from math import ceil,isfinite
+from bisect import bisect_right
+from lamp_arm import within,guard,clamp
+from taught_flow import profile
+from servo import SceneSpeeds
+
+DESK,LOOK,LEFT,RIGHT,DIPS=profile()
+FOLD=[2016,1034,3079,2778,2649]
+FOLDED=[2019,1047,3090,2778,2643]
+READ=[2080,1744,2006,3171,2592]
+HIGH=[2217,1485,2160,2655,2592]
+guard(DESK==[2080,1744,2044,3171,2592] and LOOK==[2217,1499,2180,2668,2592],'different teaching set')
+PROFILES=('greet','tilt','listen','shy','agree','disagree','delight','farewell')
+# Speeds limit derivatives, not displacements. Segment points are NOT stops.
+LIMITS=(68.,55.,44.,78.,32.)
+CAPS=SceneSpeeds({1:110,2:70,3:68,4:100,5:34})
+def diff(a,b):return max(abs(x-y) for x,y in zip(a,b))
+def ramp(u):
+    if u<=0:return 0.
+    if u>=1:return 1.
+    return u**3*(10+u*(-15+6*u))
+def integral(u):
+    # Integral of the quintic smoothstep. Velocity, acceleration and jerk
+    # are continuous at each splice. A common delay preserves the group.
+    if u<=0:return 0.
+    if u>=1:return u-.5
+    return u**4*(2.5+u*(-3+u))
+# Encoder ticks per s^2 and s^3 at nominal trajectory time. The whole
+# mechanism uses one clock. A change of direction never restarts the path.
+AMAX=(200.,150.,115.,210.,102.)
+JMAX=(855.,640.,500.,910.,440.)
+TJ=.30
+def jerk_ramp(u):
+    """Normalized speed and integral for jerk-up / constant-a / jerk-down.
+    With a cruise and its mirrored braking ramp this gives seven phases.
+    """
+    if u<=0:return 0.,0.
+    if u>=1:return 1.,u-.5
+    if u>1-TJ:
+        v,x=jerk_ramp(1-u)
+        return 1-v,u-.5+x
+    a=1/(1-TJ)
+    if u<TJ:
+        j=a/TJ
+        return j*u*u/2,j*u**3/6
+    return a*(u-TJ/2),a*(u*u/2-TJ*u/2+TJ**2/6)
+def blend_clock(velocity,width):
+    z=[0.]*5
+    use_jerk=[]
+    for n,(old,new) in enumerate(zip([z]+velocity,velocity+[z])):
+        edge=n in (0,len(velocity)) or any(v*w<0 for v,w in zip(old,new))
+        use_jerk.append(edge)
+        # Upper bounds on the derivatives of the chosen speed blend.
+        ca,cj=(1/(1-TJ),1/(TJ*(1-TJ))) if edge else (1.875,10/(3**.5))
+        for v,w,A,J in zip(old,new,AMAX,JMAX):
+            # Extending a short cruise reduces either speed independently.
+            dv=max(abs(v),abs(w),abs(w-v))
+            width=max(width,ca*dv/A,(cj*dv/J)**.5)
+    return width,use_jerk
+class Curve:
+    def __init__(self,start,waypoints,width=.76):
+        guard(.5<=width<=1.2 and within(start),'curve source')
+        self.width=width
+        self.start=start[:]
+        self.finish=start[:]
+        self.points=[start[:]]
+        self.velocity=[]
+        for pose,rate in waypoints:
+            guard(within(pose) and 0<rate<=80,'curve knot')
+            delta=[b-a for a,b in zip(self.finish,pose)]
+            if not any(delta):continue
+            duration=max(max(abs(x)/min(speed,rate) for x,speed in zip(delta,LIMITS)),width)
+            self.velocity.append([x/duration for x in delta])
+            self.points.append(pose[:])
+            self.finish=pose[:]
+        guard(self.velocity,'empty path')
+        self.width,self.edges=blend_clock(self.velocity,width)
+        self.knots=[0.]
+        for i,(a,b) in enumerate(zip(self.points,self.points[1:])):
+            delta=[y-x for x,y in zip(a,b)]
+            span=max(self.width,max(d/v if v else 0. for d,v in zip(delta,self.velocity[i])))
+            self.knots.append(self.knots[-1]+span)
+            self.velocity[i]=[d/span for d in delta]
+        self.duration=self.knots[-1]+self.width
+    def evaluate(self,t):
+        guard(isfinite(t),'clock')
+        k=bisect_right(self.knots,t)-1
+        z=[0.]*5
+        if k<0:return self.start[:],z
+        if t>=self.duration:return self.finish[:],z
+        u=(t-self.knots[k])/self.width
+        a=self.velocity[k-1] if k else z
+        b=self.velocity[k] if k<len(self.velocity) else z
+        if self.edges[k]:r,s=jerk_ramp(u)
+        else:r,s=ramp(u),integral(u)
+        p=[x+self.width*((u-.5)*v+(w-v)*s) for x,v,w in zip(self.points[k],a,b)]
+        return p,[v+(w-v)*r for v,w in zip(a,b)]
+    def sample(self,t):
+        q=list(map(round,self.evaluate(t)[0]))
+        guard(within(q),'curve bounds')
+        return q
+
+def desk_to_look(start):
+    # The taught wrist reaches mid-travel ahead of the shoulder and elbow.
+    # Keep its original speed and give the first three axes the former Arc
+    # midpoint cue, 0.5 - 0.48*0.5*(1-0.5). They move throughout the lift.
+    midpoint = []
+    for axis,(source,target) in enumerate(zip(start,HIGH)):
+        distance = abs(target-source)
+        progress = ceil(.38*distance) if axis<3 else distance//2
+        midpoint.append(source+progress if target>=source else source-progress)
+    return [(midpoint,74),(HIGH,74)]
+
+# The angle sequence follows the taught points. These intermediate angles
+# bridge two distinct recordings and need loaded validation on this lamp.
+def fold():
+    return [
+        ([2037,1544,2398,3110,2588],35),([2037,1395,2430,3110,2588],33),
+        ([2030,1395,2430,3010,2612],38),([2016,1360,2470,2900,2649],36),
+        ([2016,1300,2525,2830,2649],38),([2016,1230,2625,2780,2649],39),
+        ([2016,1140,2750,2745,2649],38),([2016,1060,2850,2735,2649],32),
+        ([2016,1034,2940,2735,2649],30),([2016,1034,3010,2745,2649],26),(FOLD,21)]
+def rise():
+    return [
+        ([2016,1094,3079,2733,2649],27),([2016,1176,3079,2665,2649],29),
+        ([2016,1255,3079,2601,2649],29),([2016,1298,3064,2601,2649],26),
+        ([2016,1372,3023,2604,2649],26),([2016,1484,2954,2610,2649],25),
+        ([2017,1487,2938,2614,2645],18),([2018,1487,2892,2619,2641],23),
+        ([2024,1498,2736,2638,2618],34),([2033,1499,2602,2652,2596],38),
+        ([2037,1499,2505,2660,2588],34),([2037,1499,2385,2664,2588],34),
+        ([2037,1499,2140,2668,2588],34),(HIGH,43)]
+def expression(origin,key):
+    # Relative yaw, pitch, roll. No shoulder/elbow bouncing to make a gesture.
+    gestures={
+        'greet':[(0,DIPS[0],0),(0,0,0),(0,DIPS[1],0),(0,0,0)],
+        'tilt':[(0,14,34),(0,8,34),(0,0,0)],
+        'listen':[(17,-20,21),(23,-26,24),(0,0,0)],
+        'shy':[(-27,41,-22),(-23,48,-16),(0,0,0)],
+        'agree':[(0,62,0),(0,0,0)],
+        'disagree':[(36,0,0),(-36,0,0),(23,0,0),(0,0,0)],
+        'delight':[(0,40,16),(0,-9,0),(0,31,-16),(0,0,0)],
+        'farewell':[(0,15,-23),(0,24,23),(0,16,-18),(0,0,0)]}
+    guard(key in PROFILES and diff(origin[1:],HIGH[1:])<=25,'pose for expression')
+    a,b,c,d,e=origin
+    return [([clamp(a+x,894,2953),b,c,d+y,e+z],72 if key in ('greet','agree','delight') else 50)
+            for x,y,z in gestures[key]]
+
+# The first two bends open the loaded elbow as the shoulder lifts. Keep the
+# camera pitched up during initial elbow travel. Blend into the recorded
+# look pose as the arm straightens. All five joints use Curve's one clock.
+GAZE=[2018,1540,2898,2340,2640]
+GAZE_FEEDBACK=[2019,1544,2923,2357,2645]
+def from_raised_wrist():
+    return [([2024,1572,2886,2308,2632],32),
+            ([2036,1580,2824,2308,2624],36),
+            ([2052,1580,2690,2408,2608],38),
+            ([2084,1550,2510,2492,2597],42),
+            ([2154,1500,2280,2600,2592],44),(HIGH,40)]
