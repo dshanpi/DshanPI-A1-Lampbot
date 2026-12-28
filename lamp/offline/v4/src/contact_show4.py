@@ -1283,7 +1283,12 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
             gain=max(48,min(62,int(218*48/max(1,peak))))
             record('tracking_gain_choice',dict(load=peak,p=gain,goals=goals))
             return bytes((gain,42+round((gain-48)*8/14),2))
-        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record), tracking_gains(fd,record,settle_gains):
+        # The rolling wrist targets already have a jerk-limited outer path.
+        # Allow the internal interpolator to take up a reversal within that
+        # path; the original byte is restored before the return to the desk.
+        with (pan_acceleration(fd,cancelled,record), pan_start_force(fd,record),
+              tracking_gains(fd,record,settle_gains),
+              temporary_setting(fd,record,4,41,bytes([2]),bytes([6]),'pitch_tracking_acceleration')):
             arm=WitnessArm(fd,h,cancelled)
             arm.retain_sensor_scan=True
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
