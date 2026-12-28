@@ -414,6 +414,14 @@ class FromLook(Show):
                 weight=max(0.,min(1.,(ahead-2.)/4.))
                 deficit=sign*(self.face_speed-self.pitch_shaft_rate)
                 end+=sign*weight*max(-2.,min(4.,.16*deficit))
+            # A broad sweep can put the shaft beyond the face before the
+            # planner reverses. Unwind only the excess running preload, with
+            # the same critically damped transition as every other offset.
+            if (not gentle and self.cue_path is None and self.face_solution
+                    and sign*self.face_speed>0. and sign*self.face_acceleration<0.):
+                aim=self.filtered_pitch+self.subject_pitch_rate*min(.22,age+.06)
+                overshoot=sign*(self.a.pos[3]-aim)
+                end-=sign*min(bias,max(0.,overshoot-2.)*.7)
             error=self.pitch_lead-end
             pole=19.
             decay=math.exp(-pole*dt)

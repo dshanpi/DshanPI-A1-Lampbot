@@ -750,6 +750,24 @@ class ContactSceneTest(unittest.TestCase):
                 show.update_pitch_lead(.02,.05,6.)
             self.assertAlmostEqual(show.pitch_lead,expected,places=3)
 
+    def test_wrist_unloads_early_only_when_shaft_passes_the_face_while_braking(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        show.face_solution={'pitch_ticks':a.pos[3]-14}
+        show.pitch_rate_peak=30.
+        show.face_speed=15.
+        show.face_acceleration=-12.
+        for error,expected in ((14.,0.),(-14.,7.)):
+            show.filtered_pitch=a.pos[3]-error
+            show.pitch_lead=show.pitch_lead_rate=0.
+            for _ in range(45):
+                show.update_pitch_lead(.02,.05,15.)
+            self.assertAlmostEqual(show.pitch_lead,expected,places=3)
+
     def test_slow_pitch_unloads_previous_direction_before_planner_reverses(self):
         a=Arm()
         a.goal=HIGH[:]
