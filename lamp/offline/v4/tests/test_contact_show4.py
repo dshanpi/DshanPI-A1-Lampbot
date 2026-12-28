@@ -527,6 +527,25 @@ class ContactSceneTest(unittest.TestCase):
                 self.assertEqual(controller.show_outcome,'followed' if person else 'no_person')
                 self.assertEqual('notice' in phases,person)
 
+    def test_tracking_pitch_waits_for_reference_without_blocking_pan(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        ref=a.goal[3]+8
+        a.feedback[3]=[ref,0,0,0,0,1]
+        q=a.goal[:]
+        q[0]+=1
+        q[3]-=2
+        show.send(q)
+        self.assertEqual(a.goal[0],q[0])
+        self.assertEqual(a.goal[3],HIGH[3])
+        a.feedback[3][0]-=2
+        show.send(q)
+        self.assertEqual(a.goal[3],q[3])
+
     def test_face_above_and_below_drives_pitch_with_shoulders_visible(self):
         from scenes import AXIS
         a=Arm()

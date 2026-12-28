@@ -399,6 +399,15 @@ class FromLook(Show):
             q=[pan,*q[1:]]
         elif self.c.phase=='notice':
             velocity=self.follow.velocity
+            # Face tracking and an expression can request pitch travel together.
+            # Meter the combined command against both the servo's interpolation
+            # register and the shaft. A held wrist must not interrupt base pan.
+            old=self.a.goal[3]
+            ref=self.a.feedback[3][0]
+            shaft=self.a.pos[3]
+            low=min(old,max(ref-8,shaft-27))
+            high=max(old,min(ref+8,shaft+27))
+            q=[*q[:3],max(low,min(high,q[3])),q[4]]
         if velocity is not None and q[0]!=self.a.goal[0]:
             caps=SceneSpeeds(caps)
             goal=self.a.goal[0]
@@ -813,8 +822,15 @@ def held_scan_return(h):
     # while the shaft is still at LOOK. Returning toward the shaft unloads it.
     unloading=(abs(q[3]-HIGH[3])<=52 and abs(p[3]-HIGH[3])<=16 and
                abs(p[3]-HIGH[3])<abs(p[3]-q[3])<=28)
+    scan=q[4]==HIGH[4] and (neutral or unloading) and diff(p[1:],LOOK[1:])<=22
+    # For a stopped face gesture, verify the loaded support and that both
+    # wrist references have finished their last command before blending home.
+    face=(abs(q[3]-HIGH[3])<=187 and abs(q[4]-HIGH[4])<=28 and
+          diff(p[1:3],LOOK[1:3])<=22 and abs(p[3]-q[3])<=18 and abs(p[4]-q[4])<=8 and
+          all(r[0]==g for r,g in zip(h['feedback'],q)) and
+          all(v<limit for v,limit in zip(h.get('load',[1000]*5),(156,265,485,245,145))))
     return (min(LEFT,RIGHT)<=q[0]<=max(LEFT,RIGHT) and abs(p[0]-q[0])<=12 and
-            q[1:3]==HIGH[1:3] and q[4]==HIGH[4] and (neutral or unloading) and diff(p[1:],LOOK[1:])<=22 and
+            q[1:3]==HIGH[1:3] and (scan or face) and
             h['actual_caps']==[1000]*5 and h['torque_on']==h['locked']==[1]*5 and
             all(not r[1] and not r[4] and not r[5] for r in h['feedback']))
 
