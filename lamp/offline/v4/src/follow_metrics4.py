@@ -507,6 +507,55 @@ def speed_word_steps(path):
             for k,name in ((1,'base'),(4,'wrist'))}
 
 
+def moving_face_pauses(path):
+    """Shaft flat-lines while the camera bearing itself is moving on the benchmark."""
+    frames=deque()
+    previous={}
+    starts={}
+    durations={'base':[], 'wrist':[]}
+    origin=last_time=last_frame_time=None
+    def finish(axis):
+        start=starts.pop(axis,None)
+        if start is not None and last_time-start>=.100:
+            durations[axis].append(last_time-start)
+    for row in iter_follow_rows(path):
+        t=row['at']
+        if origin is None:
+            origin=t
+        d=row['data']
+        face=d.get('face_bearing') or {}
+        if (row['stage']!='notice' or not 20.<t-origin<49. or d.get('head_cue')
+                or d.get('tracking_input')!='generated_moving_face' or not face
+                or last_time is not None and t-last_time>=.055):
+            for axis in durations:
+                finish(axis)
+            frames.clear()
+            previous.clear()
+            last_time=t
+            continue
+        stamp=face['stamp']
+        if not frames or frames[-1]['stamp']!=stamp:
+            frames.append(face)
+            last_frame_time=t
+        while len(frames)>1 and stamp-frames[0]['stamp']>.22:
+            frames.popleft()
+        dt=stamp-frames[0]['stamp']
+        for axis,i,key in (('base',0,'pan_ticks'),('wrist',3,'pitch_ticks')):
+            rate=(face[key]-frames[0][key])/dt if dt>.10 and t-last_frame_time<.12 else 0.
+            pos=d['ticks'][i]
+            prior=previous.get(axis)
+            if prior and abs(rate)>=18. and abs(prior[1])>=18. and rate*prior[1]>0. and prior[0]==pos:
+                starts.setdefault(axis,last_time)
+            else:
+                finish(axis)
+            previous[axis]=(pos,rate)
+        last_time=t
+    for axis in durations:
+        finish(axis)
+    return {axis:dict(count=len(items),max_ms=round(1000*max(items,default=0)),
+                      total_s=round(sum(items),2)) for axis,items in durations.items()}
+
+
 def face_sweep_accuracy(path):
     """Camera-frame angular error and measured excursion on the walking/squatting route."""
     samples={'base':[], 'wrist':[]}
@@ -583,6 +632,7 @@ if __name__ == '__main__':
             accuracy=face_sweep_accuracy(log)
             if accuracy:
                 print('face_sweep_accuracy',json.dumps(accuracy))
+                print('moving_face_pauses',json.dumps(moving_face_pauses(log)))
             print('ripple',json.dumps(tracking_ripple(log)))
             print('inclusive',json.dumps(inclusive_pauses(log)))
             print('wrist_turns',json.dumps(wrist_turns(log)))

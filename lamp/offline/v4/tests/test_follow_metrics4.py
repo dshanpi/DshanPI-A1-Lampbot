@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import speed_word_steps, face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
+from follow_metrics4 import moving_face_pauses, speed_word_steps, face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
@@ -31,6 +31,20 @@ class TrackingRippleTest(unittest.TestCase):
                 result=short_sweep_tracking_error(p)
                 self.assertAlmostEqual(result['sampled_s'],.20)
                 self.assertEqual(result['centered_rms_ticks']>0.,delayed)
+
+    def test_moving_face_distinguishes_stationary_bearing_and_rechecks(self):
+        with TemporaryDirectory() as directory:
+            p=Path(directory)/'bearing.jsonl'
+            rows=[dict(at=0.,stage='notice',data={})]
+            for n in range(40):
+                face=dict(stamp=20.+n*.02,pan_ticks=n,pitch_ticks=0)
+                d=dict(ticks=[100]*5,tracking_input='generated_moving_face',face_bearing=face)
+                rows.append(dict(at=face['stamp'],stage='recheck' if n==20 else 'notice',data=d))
+            p.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+            result=moving_face_pauses(p)
+            self.assertEqual(result['base']['count'],2)
+            self.assertLess(result['base']['max_ms'],320)
+            self.assertEqual(result['wrist']['count'],0)
 
     def test_speed_word_score_excludes_launches_reversals_and_held_gaps(self):
         with TemporaryDirectory() as directory:

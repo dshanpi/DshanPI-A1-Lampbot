@@ -567,19 +567,19 @@ class FromLook(Show):
         super().recheck(t,axis,volts,samples,separate_verified_pitch=extended)
         if axis==4:
             self.last_clean_pitch=t if complete and verified_pitch and volts>=4.7 else -math.inf
-        if extended:
-            self.review_velocity={}
-            self.last_extended_pitch=t
-            self.scan_review_period=.020
-            return
-        if (detail.get('interleaved_pitch') and axis==4 and volts==4.6 and isolated
-                and len(scans)==2 and .020<=scans[1]['sampled_at']-scans[0]['sampled_at']<=.10
-                and all(h['raw_goals']==self.a.goal and min(h['volts'])>=5.1 for h in scans)
-                and len(samples)==3 and all(v>=5.1 and not state for _,v,_,state,_ in samples)):
-            # Both independently checked five-axis scans were taken after
-            # the first clean short reply. Ten more follow at the ordinary
-            # 20 ms period. No goal is written during any of the twelve.
-            self.confirm-=2
+        deep_pitch=detail.get('interleaved_pitch') and axis==4 and volts==4.6 and isolated
+        if extended or deep_pitch:
+            # Count a scan already taken within this very review only when
+            # its monotonic timestamp, held targets and five supplies agree.
+            times=[h.get('sampled_at') for h in scans]
+            if (len(times)==2 and None not in times and t<=times[0]<times[1]<=t+.25
+                    and .020<=times[1]-times[0]<=.10
+                    and all(h['raw_goals']==self.a.goal and min(h['volts'])>=5.1 for h in scans)
+                    and len(samples)==3 and all(v>=5.1 and not state for _,v,_,state,_ in samples)):
+                self.confirm-=2
+            if extended:
+                self.review_velocity={}
+                self.last_extended_pitch=t
             self.scan_review_period=.020
             return
         if clean_wrist:

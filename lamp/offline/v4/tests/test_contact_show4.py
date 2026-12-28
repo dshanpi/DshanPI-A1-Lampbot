@@ -629,7 +629,8 @@ class ContactSceneTest(unittest.TestCase):
             self.assertEqual(a.commands,[])
 
     def test_deeper_pitch_dip_counts_twelve_independent_healthy_scans(self):
-        for spacing,lowest,remaining in ((.026,5.2,10),(.009,5.2,12),(.026,5.,12)):
+        for start,spacing,lowest,remaining in ((.135,.026,5.2,10),(.135,.009,5.2,12),
+                                               (.135,.026,5.,12),(-.12,.026,5.2,12)):
             a=Arm()
             a.goal=HIGH[:]
             a.update()
@@ -637,7 +638,7 @@ class ContactSceneTest(unittest.TestCase):
             show=FromLook(c,0.,'greet',60)
             c.phase='notice'
             replies=[[ms,5.2,24,0,0] for ms in (31,58,85)]
-            scans=[dict(sampled_at=t,at=t,volts=[lowest]*5,raw_goals=a.goal[:]) for t in (1.,1.+spacing)]
+            scans=[dict(sampled_at=t,at=t,volts=[lowest]*5,raw_goals=a.goal[:]) for t in (start,start+spacing)]
             a.last_anomaly=dict(id=4,volts=4.6,interleaved_pitch=True,samples=replies,held_scans=scans)
             show.recheck(.10,4,4.6,replies)
             self.assertEqual(show.confirm,remaining)
@@ -660,7 +661,7 @@ class ContactSceneTest(unittest.TestCase):
             full[off:off+2]=a.goal[3].to_bytes(2,'little')
         replies=[[ms,5.2,24,0,0] for ms in (7,34,61)]
         def trigger(t):
-            scans=[dict(at=t+n*.026,volts=[5.2]*5,raw_goals=a.goal[:]) for n in range(2)]
+            scans=[dict(at=t+n*.026,sampled_at=t+.012+n*.026,volts=[5.2]*5,raw_goals=a.goal[:]) for n in range(2)]
             a.last_anomaly=dict(id=4,samples=replies,short_frames=replies,held_scans=scans,
                                 full_confirmation=dict(payload=list(full)))
             show.recheck(t,4,4.7,replies)
@@ -668,8 +669,8 @@ class ContactSceneTest(unittest.TestCase):
         show.run(.19,{})
         self.assertFalse(show.confirm)
         trigger(1.10)
-        self.assertEqual(show.confirm,12)
-        for n in range(12):
+        self.assertEqual(show.confirm,10)
+        for n in range(10):
             show.run(1.19+.02*n,{})
         self.assertFalse(show.confirm)
         with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
