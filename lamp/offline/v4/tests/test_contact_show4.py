@@ -208,6 +208,46 @@ class ContactSceneTest(unittest.TestCase):
                         raise RuntimeError('cancel')
             self.assertEqual(memory,[original])
 
+    def test_base_start_force_stays_locked_and_restores_on_error(self):
+        from contact_show4 import pan_start_force
+        for model,initial,lock,writable in ((777,16,1,True),(777,16,1,False),
+                                            (777,25,1,True),(777,16,0,True),(1,16,1,True)):
+            memory={3:model,24:initial,55:lock}
+            writes=[]
+            def read_reg(fd,axis,reg,size):
+                self.assertEqual(axis,1)
+                return memory[reg].to_bytes(size,'little')
+            def write_reg(fd,axis,op,data):
+                self.assertEqual((axis,op,data[0],len(data)),(1,3,24,2))
+                writes.append(data[1])
+                if writable:
+                    memory[24]=writes[-1]
+            eligible=(model,initial,lock)==(777,16,1)
+            with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
+                with self.assertRaisesRegex(RuntimeError,'interrupt'):
+                    with pan_start_force(None,lambda *_:None):
+                        self.assertEqual(memory[24],40 if eligible and writable else initial)
+                        raise RuntimeError('interrupt')
+            self.assertEqual(memory[24],initial)
+            self.assertEqual(writes,[40,initial] if eligible else [])
+
+    def test_base_start_force_retries_restore_after_a_serial_read_error(self):
+        from contact_show4 import pan_start_force
+        memory={3:777,24:16,55:1}
+        writes=[]
+        def read_reg(fd,axis,reg,size):
+            if reg==24 and len(writes)==2:
+                raise OSError('interrupted readback')
+            return memory[reg].to_bytes(size,'little')
+        def write_reg(fd,axis,op,data):
+            writes.append(data[1])
+            memory[data[0]]=writes[-1]
+        with patch('contact_show4.read',read_reg),patch('contact_show4.request',write_reg):
+            with pan_start_force(None,lambda *_:None):
+                self.assertEqual(memory[24],40)
+        self.assertEqual(writes[-2:],[16,16])
+        self.assertEqual(memory[24],16)
+
     def test_loaded_rise_restores_elbow_interpolation_on_abort(self):
         from contact_show4 import motion_acceleration
         memory={3:2}

@@ -81,6 +81,40 @@ def pan_acceleration(fd,cancelled,record):
     return motion_acceleration(fd,cancelled,record,1,20,'pan_acceleration')
 
 
+@contextmanager
+def pan_start_force(fd,record):
+    """Temporarily compensate base breakaway on the calibrated STS3215."""
+    axis, reg = 1, 24
+    original = read(fd,axis,reg,2)
+    locked = read(fd,axis,55,1)
+    model = read(fd,axis,3,2)
+    if model != bytes((9,3)) or original != bytes((16,0)) or locked != bytes((1,)):
+        record('pan_start_force_skipped',dict(model=model.hex() if model else None,
+               original=original.hex() if original else None))
+        yield
+        return
+    try:
+        request(fd,axis,3,[reg,40])
+        actual = read(fd,axis,reg,2)
+        guard(actual in (original,bytes((40,0))), 'unexpected base starting-force readback')
+        record('pan_start_force',dict(prior=original[0],current=word(actual),lock=1))
+        yield
+    finally:
+        # Restore even if the first read after writing failed. A transient
+        # serial error must not prevent the attempt to restore the profile.
+        for attempt in range(3):
+            try:
+                request(fd,axis,3,[reg,original[0]])
+                if read(fd,axis,reg,2)==original and read(fd,axis,55,1)==locked:
+                    break
+            except OSError:
+                if attempt==2:
+                    raise
+        else:
+            raise RuntimeError('base starting-force restore')
+        record('pan_start_force_restored',dict(current=original[0],lock=1))
+
+
 class FromLook(Show):
     # The drive brakes on stale frames at 0.42 s. Keep a short-lived visual
     # association while stationary so one occlusion need not restart a greeting.
@@ -771,7 +805,7 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 break
             guard(time.monotonic()<deadline,'camera startup: '+str(load('state.json').get('camera_fault')))
             time.sleep(.09)
-        with pan_acceleration(fd,cancelled,record):
+        with pan_acceleration(fd,cancelled,record), pan_start_force(fd,record):
             arm=WitnessArm(fd,h,cancelled)
             arm.retain_sensor_scan=True
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
