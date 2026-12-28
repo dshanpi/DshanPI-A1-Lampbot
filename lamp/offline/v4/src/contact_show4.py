@@ -205,29 +205,16 @@ def fold_rise_check(fd,capture,cancelled,record,ascending):
 def folded_look_curve():
     # Carry the elbow through the shoulder reversal without adding preload.
     # Keep the wrist tucked until the forearm is up, then unwind into HIGH.
-    points=[([2016,1170,3069,2620,2649],67),
-            ([2016,1300,3048,2540,2649],65),
-            ([2016,1380,3015,2520,2649],54),
-            ([2016,1450,2970,2500,2649],49),
-            ([2016,1340,2970,2520,2649],65),
-            ([2016,1130,2970,2660,2649],66),
-            ([2016,1008,2970,2910,2649],72),
-            ([2016,995,2970,3050,2649],72),
-            ([2016,1012,2945,3090,2649],60),
-            ([2016,1048,2910,3130,2649],63),
-            ([2016,1100,2830,3197,2649],63),
-            ([2018,1128,2775,3220,2648],63),
-            ([2020,1140,2700,3150,2645],63),
-            ([2050,1130,2570,3120,2620],64),
-            ([2110,1175,2420,3135,2600],64),
-            ([2180,1200,2260,3145,2594],64),
-            ([2217,1200,2175,3160,2592],58),
-            ([2217,1260,2135,3090,2592],58),
-            ([2217,1380,2138,2900,2592],72),
-            ([2217,1450,2138,2780,2592],72),(HIGH,69)]
-    # This loaded path uses a faster pitch group within the existing drive
-    # speed words. The trajectory still uses the shared jerk-limited clock.
-    return Curve(FOLD,points,limits=(68.,66.,63.,74.,32.))
+    # Keep the elbow crossover inside a single cruise. Each extra knot
+    # would consume a full blend window and slow all three loaded joints.
+    points=[([2016,1280,3020,2600,2649],82),
+            ([2016,1005,2988,3030,2649],96),
+            ([2018,1170,2775,3220,2648],94),
+            ([2050,1150,2570,3120,2620],94),
+            ([2217,1220,2175,3140,2592],94),
+            ([2217,1300,2135,3050,2592],86),
+            (HIGH,96)]
+    return Curve(FOLD,points,limits=(68.,90.,94.,96.,32.))
 
 
 def forearm_check(fd,capture,cancelled,record):
@@ -252,11 +239,31 @@ def forearm_check(fd,capture,cancelled,record):
         time.sleep(.08)
         h=capture('look_hold')
         look_entry(h)
-    return_with_support(fd,h,capture,cancelled,record)
+    return_from_look(fd,h,capture,cancelled,record)
     h=capture('desk_arrival')
     at_desk(h)
     steady_light()
     record('desk_verified',h)
+
+
+def return_from_look(fd,h,capture,cancelled,record):
+    try:
+        return_with_support(fd,h,capture,cancelled,record)
+        return
+    except RuntimeError as exc:
+        if str(exc)!='control feedback gap':
+            raise
+    # Only retry a departure that still holds the exact taught command.
+    # A gap after the first changed goal must remain a stopped trajectory.
+    baseline=h['ticks']
+    for _ in range(3):
+        time.sleep(.02)
+        start=time.monotonic()
+        h=capture('return_recheck')
+        look_entry(h)
+        guard(time.monotonic()-start<.065 and diff(h['ticks'],baseline)<=2 and
+              all(r[1]==0 for r in h['feedback']), 'return hold not steady')
+    return_with_support(fd,h,capture,cancelled,record)
 
 
 class PreviousReversePan(TravelPan):

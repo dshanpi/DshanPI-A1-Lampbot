@@ -9,6 +9,23 @@ from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_return_retries_only_from_unchanged_look(self):
+        from contact_show4 import return_from_look
+        held=dict(ticks=LOOK[:],raw_goals=HIGH[:],torque_on=[1]*5,
+                  locked=[1]*5,actual_caps=[1000]*5,feedback=[[v,0,0,0,0,0] for v in LOOK])
+        for changed in (False,True):
+            fresh=dict(held,raw_goals=HIGH[:])
+            if changed:
+                fresh['raw_goals'][3]+=1
+            with patch('contact_show4.return_with_support',side_effect=[RuntimeError('control feedback gap'),None]) as run:
+                if changed:
+                    with self.assertRaises(RuntimeError):
+                        return_from_look(None,held,lambda stage:fresh,None,None)
+                    self.assertEqual(run.call_count,1)
+                else:
+                    return_from_look(None,held,lambda stage:fresh,None,None)
+                    self.assertEqual(run.call_count,2)
+
     def test_fold_wake_keeps_bearings_and_requires_powered_fold(self):
         from contact_show4 import WAKE_CLEAR, at_fold, fold_entry
         from trajectory4 import FOLD, FOLDED
@@ -45,6 +62,19 @@ class ContactSceneTest(unittest.TestCase):
             minimum=min(minimum,previous[2])
         self.assertLessEqual(minimum,HIGH[2]-20)
         self.assertEqual(previous,HIGH)
+
+    def test_fold_cruise_has_continuous_joint_support(self):
+        from contact_show4 import folded_look_curve
+        from servo import FoldRiseSpeeds, SceneSpeeds, position_packet
+        curve=folded_look_curve()
+        samples=[curve.evaluate(i*.02) for i in range(int(curve.duration/.02))]
+        cruise=[velocity for pose,velocity in samples if 2820<=pose[2]<=2890]
+        self.assertTrue(cruise)
+        self.assertTrue(all(v[1]>0 and v[2]<-80 and v[3]>0 for v in cruise))
+        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:98,3:108,4:104}))
+        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:109})):
+            with self.assertRaises(ValueError):
+                position_packet({3:2850},speeds)
 
     def test_late_encoder_sample_only_refreshes_reverse_pan(self):
         arm=SimpleNamespace(pos=[2100])

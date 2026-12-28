@@ -5,7 +5,7 @@ from math import ceil
 
 from lamp_arm import Arm, guard, pack, within
 from powerwatch4 import IDS
-from servo import sync_positions
+from servo import FoldRiseSpeeds,sync_positions
 from trajectory4 import Curve
 
 
@@ -149,12 +149,12 @@ def unload_excess(fd,cancelled,record):
     return True
 
 
-def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.):
+def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold_rise=False):
     """Keep a short reference ahead of the drive, at the joint's actual path speed."""
     lead=min(curve.duration,clock+.085*scale)
     predicted,velocity=curve.evaluate(lead)
     changes={}
-    speeds={}
+    speeds=FoldRiseSpeeds() if fold_rise else {}
     for k,(value,v,old,r) in enumerate(zip(predicted,velocity,previous,feedback)):
         if k==2 and abs(v)>1e-6:
             fade=min(1.,abs(v)*scale/10.)
@@ -180,7 +180,8 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.):
         direction=1 if target>old else -1
         deficit=max(0,(old-r[0])*direction-abs(v)*scale*.085)
         changes[k+1]=target
-        speeds[k+1]=min(74,max(6,ceil(abs(v)*scale+deficit/.12)))
+        ceiling=FoldRiseSpeeds.ceilings.get(k+1,74) if fold_rise else 74
+        speeds[k+1]=min(ceiling,max(6,ceil(abs(v)*scale+deficit/.12)))
     return changes,speeds
 
 
@@ -307,7 +308,7 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
                 # pause immediately after the joint starts to move.
                 blend=max(0.,min(1.,(3020-pose[2])/50.,(pose[2]-2740)/50.))
                 offset*=1.-blend
-            changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset)
+            changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset,fold_rise=loaded_clock)
             if loaded_clock and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
                 # encoder. Shoulder and wrist can still reach the next support.

@@ -79,7 +79,13 @@ if __name__=='__main__':
 
 class SceneSpeeds(dict):
     """Explicit opt-in only for the 50 Hz taught motion planner."""
-    pass
+    ceilings={1:135,4:112}
+
+
+class FoldRiseSpeeds(SceneSpeeds):
+    """Speed words for the monitored, coordinated ascent only."""
+    ceilings={2:98,3:108,4:104}
+
 
 def position_packet(changes,caps=None):
     """Volatile STS positions only. No EEPROM, torque switch or 6th axis."""
@@ -88,7 +94,7 @@ def position_packet(changes,caps=None):
     for i,v in sorted(changes.items()):
         if type(v)!=int or not 0<=v<4096:raise ValueError('position')
         speed=34 if caps is None else caps[i]
-        ceiling={1:135,4:112}.get(i,74) if isinstance(caps,SceneSpeeds) else 74
+        ceiling=caps.ceilings.get(i,74) if isinstance(caps,SceneSpeeds) else 74
         if type(speed)!=int or not 1<=speed<=ceiling:raise ValueError('invalid speed')
         body.extend([i,v&255,v>>8,0,0,speed,0])
     return bytes([255,255])+body+bytes([255-sum(body)%256])

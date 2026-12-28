@@ -68,7 +68,7 @@ class Curve:
         self.points=[start[:]]
         self.velocity=[]
         for pose,rate in waypoints:
-            guard(within(pose) and 0<rate<=80,'curve knot')
+            guard(within(pose) and 0<rate<=max(80.,max(limits)),'curve knot')
             delta=[b-a for a,b in zip(self.finish,pose)]
             if not any(delta):continue
             duration=max(max(abs(x)/min(speed,rate) for x,speed in zip(delta,limits)),width)
