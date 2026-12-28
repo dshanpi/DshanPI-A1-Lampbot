@@ -1323,9 +1323,11 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 sync_positions(fd,{4:goals[3]},{4:18})
                 peak=held_load()
                 guard(diff(h['ticks'],shaft)<=3,'wrist gain transfer drift')
-            gain=max(48,min(62,int(218*48/max(1,peak))))
+            # The loaded output estimate is unchanged. Permit a firmer
+            # position response only when the measured transfer has room.
+            gain=max(48,min(68,int(218*48/max(1,peak))))
             record('tracking_gain_choice',dict(load=peak,p=gain,goals=goals))
-            return bytes((gain,42+round((gain-48)*8/14),2))
+            return bytes((gain,min(50,42+round((gain-48)*8/14)),2))
         @contextmanager
         def wrist_start_assist():
             nonlocal h
