@@ -126,6 +126,25 @@ class Adapter(unittest.TestCase):
             s.tick(lambda:k,dict)
         self.assertEqual(c.a.commands,[])
         self.assertEqual(s.report(tick)['phase'],'to_look')
+    def test_repeated_low_roll_readback_holds_all_five_targets(self):
+        c,k=owner()
+        a=c.a
+        a.fd=None
+        run=Session(c,k,clock=lambda:.1)
+        held=a.goal[:]
+        raw=bytearray(31)
+        raw[0],raw[22],raw[23]=1,44,24
+        for offset in (2,16,27):
+            raw[offset:offset+2]=held[4].to_bytes(2,'little')
+        def repeated_low():
+            a.active_wrist_review(5,raw,.02,lambda *_:bytes((44,24,0,0,0)))
+        a.check=repeated_low
+        with self.assertRaisesRegex(RuntimeError,'unsafe voltage readback|voltage repeated'):
+            run.tick(lambda:k,dict)
+        self.assertEqual(c.phase,'fault_hold')
+        self.assertEqual(a.goal,held)
+        self.assertEqual(a.commands,[])
+
     def test_wrong_request(self):
         c,k=owner()
         with self.assertRaises(RuntimeError):Session(c,k,clock=lambda:3.)

@@ -419,7 +419,19 @@ class FromLook(Show):
               not (getattr(self.a,'last_anomaly',None) or {}).get('first_pass') and
               all(v>=5.1 and not moving for _,v,_,_,moving in samples) and
               all(not r[1] and not r[4] and not r[5] for r in self.a.feedback[1:]))
-        self.scan_review_period=.010 if fast else .020
+        # The driver has already recorded three independent short replies,
+        # spaced 25 ms apart with all five goals held. For an isolated roll
+        # sample, finish with three fresh full-bus scans at the normal rate.
+        # A new dip during this hold returns to the extended review above.
+        detail=getattr(self.a,'last_anomaly',None) or {}
+        shorts=detail.get('short_frames',[])
+        clean_roll=(isolated and self.c.phase=='notice' and axis==5
+                    and detail.get('id')==5 and detail.get('samples')==samples
+                    and not detail.get('first_pass') and len(shorts)==3
+                    and all(v>=5.1 and not state for _,v,_,state,_ in samples))
+        if clean_roll:
+            self.confirm=3
+        self.scan_review_period=.010 if fast and not clean_roll else .020
 
     def send(self,q,caps=CAPS):
         endpoint=True

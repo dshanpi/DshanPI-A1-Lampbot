@@ -559,6 +559,28 @@ class ContactSceneTest(unittest.TestCase):
             traces.append(trace)
         self.assertEqual(traces[0],traces[1])
 
+    def test_isolated_roll_dip_requires_three_full_scans_before_motion(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        replies=[[ms,5.2,24,0,0] for ms in (32,59,86)]
+        a.last_anomaly={'id':5,'samples':replies,'short_frames':[{'ms':r[0]} for r in replies]}
+        show.recheck(.10,5,4.3,replies)
+        self.assertEqual(show.confirm,3)
+        held=a.goal[:]
+        for n in range(3):
+            a.update()
+            show.run(.20+n*.02,{})
+            self.assertEqual(a.goal,held)
+            self.assertEqual(show.confirm,2-n)
+        show.recheck(.28,5,4.4,replies)
+        show.recheck(.39,5,4.8,replies)
+        self.assertEqual(show.confirm,12)
+        self.assertEqual(a.goal,held)
+
     def test_camera_branch_after_measured_look(self):
         for person in (False,True):
             with self.subTest(person=person):

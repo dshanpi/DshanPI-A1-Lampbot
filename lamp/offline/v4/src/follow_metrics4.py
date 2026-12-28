@@ -240,6 +240,88 @@ def tracking_ripple(path):
     return motion
 
 
+def inclusive_pauses(path):
+    """Union of flat encoder intervals under demand and all full-arm review holds."""
+    axes={'base':0,'wrist':3}
+    spans={axis:[] for axis in axes}
+    last_sample={}
+    window=deque()
+    reviews=[]
+    last_notice=held_goals=hold=resumed=None
+    for row in iter_follow_rows(path):
+        t=row['at']
+        d=row['data']
+        if row['stage']=='recheck':
+            if hold is None:
+                resumed=None
+                hold=dict(begin=last_notice,events={},next_goal_ms=None)
+                last_sample.clear()
+                window.clear()
+            anomaly=d.get('last_anomaly') or {}
+            if 'at' in anomaly:
+                hold['events'][anomaly['at']]=anomaly['id']
+            continue
+        if hold is not None:
+            hold['end']=t
+            reviews.append(hold)
+            for axis in axes:
+                spans[axis].append((hold['begin'],t))
+            resumed=hold
+            hold=None
+        if resumed is not None and d['goals']!=held_goals:
+            resumed['next_goal_ms']=round(1000*(t-resumed['begin']))
+            resumed=None
+        held_goals=d['goals']
+        last_notice=t
+        if window and t-window[-1][0]>=.055:
+            window.clear()
+            last_sample.clear()
+        window.append((t,d['goals']))
+        while t-window[0][0]>.12:
+            window.popleft()
+        dt=t-window[0][0]
+        for axis,i in axes.items():
+            rate=(d['goals'][i]-window[0][1][i])/dt if dt>=.08 else 0.
+            prior=last_sample.get(axis)
+            pos=d['ticks'][i]
+            if abs(rate)>=24:
+                if prior and pos==prior[1] and prior[2]*rate>0:
+                    spans[axis].append((prior[0],t))
+                last_sample[axis]=(t,pos,rate)
+            else:
+                last_sample.pop(axis,None)
+    def summarize(intervals):
+        merged=[]
+        for a,b in intervals:
+            if merged and a<=merged[-1][1]:
+                merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+            else:
+                merged.append((a,b))
+        durations=[b-a for a,b in merged if b-a>=.100]
+        return dict(count=len(durations),max_ms=round(1000*max(durations,default=0)),
+                    total_s=round(sum(durations),2))
+    result={axis:summarize(intervals) for axis,intervals in spans.items()}
+    result['reviews']=[dict(axes=list(r['events'].values()),ms=round(1000*(r['end']-r['begin'])),
+                            next_goal_ms=r['next_goal_ms'])
+                       for r in reviews]
+    result['incomplete']=hold is not None
+    return result
+
+
+def iter_follow_rows(path):
+    started=False
+    with path.open() as stream:
+        for line in stream:
+            row=json.loads(line)
+            stage=row['stage']
+            if stage=='notice':
+                started=True
+            if started:
+                if stage not in ('notice','recheck'):
+                    break
+                yield row
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('logs', nargs='+', type=Path)
@@ -250,3 +332,4 @@ if __name__ == '__main__':
         if args.wrist:
             print('wrist',json.dumps(wrist_motion(log)))
             print('ripple',json.dumps(tracking_ripple(log)))
+            print('inclusive',json.dumps(inclusive_pauses(log)))
