@@ -190,6 +190,56 @@ def wrist_motion(path):
                 speed_error_median=round(median(errors),1) if errors else None)
 
 
+def tracking_ripple(path):
+    """Compare shaft and issued motion over identical windows on both axes."""
+    axes={'base':0, 'wrist':3}
+    errors={axis:[] for axis in axes}
+    window=deque()
+    origin=last_notice=hold_start=None
+    hold_ms=[]
+    with path.open() as stream:
+        for line in stream:
+            row=json.loads(line)
+            t=row['at']
+            stage=row['stage']
+            if origin is not None and stage not in ('notice','recheck'):
+                break
+            if stage=='recheck' and origin is not None and hold_start is None:
+                hold_start=last_notice
+            if stage!='notice':
+                window.clear()
+                continue
+            if hold_start is not None:
+                hold_ms.append(round(1000*(t-hold_start)))
+                hold_start=None
+            last_notice=t
+            if origin is None:
+                origin=t
+            if not 2<t-origin<50:
+                continue
+            if window and t-window[-1][0]>=.055:
+                window.clear()
+            d=row['data']
+            window.append((t,d['ticks'],d['goals']))
+            while t-window[0][0]>.12:
+                window.popleft()
+            old,positions,goals=window[0]
+            dt=t-old
+            if dt<.08:
+                continue
+            for name,i in axes.items():
+                command=(d['goals'][i]-goals[i])/dt
+                if abs(command)>=24:
+                    measured=(d['ticks'][i]-positions[i])/dt
+                    errors[name].append((measured-command)*(1 if command>0 else -1))
+    motion={axis:dict(rms_error=round(mean(e*e for e in values)**.5,1),
+                      overspeed_p90=round(quantiles([max(0.,e) for e in values],n=10)[8],1))
+            for axis,values in errors.items() if len(values)>=2}
+    motion['review_gaps']=dict(count=len(hold_ms),max_ms=max(hold_ms,default=0),
+                               total_s=round(sum(hold_ms)/1000,2),incomplete=hold_start is not None)
+    return motion
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('logs', nargs='+', type=Path)
@@ -199,3 +249,4 @@ if __name__ == '__main__':
         print(log.name, json.dumps(measure(log)))
         if args.wrist:
             print('wrist',json.dumps(wrist_motion(log)))
+            print('ripple',json.dumps(tracking_ripple(log)))
