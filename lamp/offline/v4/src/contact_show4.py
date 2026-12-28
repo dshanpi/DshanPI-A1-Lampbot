@@ -1,6 +1,6 @@
 """Hand off from the loaded lift to the normal camera and lighting scene."""
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager,nullcontext
 from types import SimpleNamespace
 
 from lamp_arm import Arm, guard, load, pack, store
@@ -205,13 +205,12 @@ def fold_rise_check(fd,capture,cancelled,record,ascending):
 def folded_look_curve():
     # Start unfolding the elbow during the clearance stroke. Carry wrist
     # support through breakaway and unwind it over the remaining elbow travel.
-    points=[([2016,1080,3037,2760,2649],94),
-            ([2016,1050,2952,2944,2649],114),
-            ([2018,1168,2730,3124,2648],130),
-            ([2080,1295,2445,2910,2615],130),
-            ([2217,1432,2116,2710,2592],130),
+    points=[([2016,1072,3018,2769,2649],110),
+            ([2020,1175,2695,3040,2648],142),
+            ([2094,1290,2430,2930,2614],142),
+            ([2217,1408,2115,2756,2592],142),
             (HIGH,114)]
-    return Curve(FOLD,points,limits=(68.,98.,130.,114.,32.),local_blends=True)
+    return Curve(FOLD,points,limits=(68.,98.,142.,114.,32.),local_blends=True)
 
 
 def forearm_check(fd,capture,cancelled,record):
@@ -396,18 +395,26 @@ def return_support(source,elbow_fraction=.20):
     return support
 
 
+def return_pickup(source):
+    pickup=[round(a+.20*(b-a)) for a,b in zip(source,READ)]
+    pickup[2]=round(source[2]+.32*(READ[2]-source[2]))
+    return pickup
+
+
 def supported_reference(q,elbow_fraction=.20):
-    # The elbow travels less than the wrist on the first leg of the return.
     support=return_support(HIGH,elbow_fraction)
     a,b=(HIGH,support) if q[3]<support[3] else (support,READ)
+    if a==HIGH and elbow_fraction in (.68,.71):
+        pickup=return_pickup(HIGH)
+        a,b=(HIGH,pickup) if q[3]<pickup[3] else (pickup,support)
     u=(q[3]-a[3])/(b[3]-a[3])
     if 0<=u<=1:
         return [round(x+u*(y-x)) for x,y in zip(a,b)]
 
 
 def on_supported_return(q):
-    return any(ref is not None and diff(q,ref)<=4 for ref in
-               (supported_reference(q),supported_reference(q,.15)))
+    refs=(supported_reference(q,fraction) for fraction in (.20,.15,.68,.71))
+    return any(ref is not None and diff(q,ref)<=4 for ref in refs)
 
 
 def relieved_return(h):
@@ -482,6 +489,7 @@ def recenter_held_scan(fd,h,capture,cancelled,record):
 def return_with_support(fd,h,capture,cancelled,record):
     from contact_rise4 import coordinated,unload_excess
     desk_return(h)
+    from_look=h['raw_goals']==HIGH
     if h['ticks'][2]-h['raw_goals'][2]>34:
         unload_excess(fd,cancelled,record)
         h=capture('return_relaxed')
@@ -496,16 +504,30 @@ def return_with_support(fd,h,capture,cancelled,record):
     else:
         # The same LOOK goal can settle with different static elbow offsets.
         # For the larger offset, let the wrist travel farther before pickup.
-        elbow_fraction=.15 if h['ticks'][2]-q[2]>=20 else .20
+        if from_look:
+            # Pick up the static elbow offset on the first shoulder/wrist
+            # stroke, leaving less elbow travel for the final approach.
+            elbow_fraction=.68 if h['ticks'][2]-q[2]>=20 else .71
+        else:
+            elbow_fraction=.15 if h['ticks'][2]-q[2]>=20 else .20
         support=return_support(HIGH if on_supported_return(q) else q,elbow_fraction)
-    if q[3]>=return_support(HIGH)[3]:
+    if from_look:
+        points=[(return_pickup(q),84),(support,92),(READ,88)]
+    elif q[3]>=return_support(HIGH)[3]:
         # Past the supporting waypoint, resume the remaining diagonal from rest.
         points=[(READ,32)]
     else:
         points=[(support,59),(READ,51)]
     try:
-        curve=Curve(q,points)
-        coordinated(fd,h,capture,cancelled,record,curve,full=True,pickup=True,pickup_gap=59,rolling=True)
+        if from_look:
+            curve=Curve(q,points,limits=(68.,60.,48.,94.,32.),local_blends=True)
+            interpolation=motion_acceleration(fd,cancelled,record,3,12,'return_elbow_acceleration')
+        else:
+            curve=Curve(q,points)
+            interpolation=nullcontext()
+        with interpolation:
+            coordinated(fd,h,capture,cancelled,record,curve,full=True,pickup=True,
+                        pickup_gap=59,rolling=True,desk_stroke=from_look)
     except RuntimeError as exc:
         if str(exc) in ('elbow high-drive window elapsed','elbow failed to break away',
                         'current or drive limit','excess group tracking error'):

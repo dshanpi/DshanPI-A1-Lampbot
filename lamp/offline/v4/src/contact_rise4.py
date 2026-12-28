@@ -5,7 +5,7 @@ from math import ceil
 
 from lamp_arm import Arm, guard, pack, within
 from powerwatch4 import IDS
-from servo import FoldRiseSpeeds,sync_positions
+from servo import FoldRiseSpeeds,SceneSpeeds,sync_positions
 from trajectory4 import Curve
 
 
@@ -149,12 +149,16 @@ def unload_excess(fd,cancelled,record):
     return True
 
 
-def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold_rise=False):
+def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold_rise=False,desk_stroke=False):
     """Keep a short reference ahead of the drive, at the joint's actual path speed."""
     lead=min(curve.duration,clock+.085*scale)
     predicted,velocity=curve.evaluate(lead)
     changes={}
-    speeds=FoldRiseSpeeds() if fold_rise else {}
+    speeds={}
+    if fold_rise:
+        speeds=FoldRiseSpeeds()
+    elif desk_stroke:
+        speeds=SceneSpeeds()
     for k,(value,v,old,r) in enumerate(zip(predicted,velocity,previous,feedback)):
         if k==2 and abs(v)>1e-6:
             fade=min(1.,abs(v)*scale/10.)
@@ -162,12 +166,17 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold
             # Stay on the local stroke. A balancing waypoint can legitimately
             # pass the final angle before the wrist returns to the taught pose.
             ahead=curve.evaluate(min(curve.duration,lead+.30))[0][k]
-            if v>0:
+            if fold_rise and v>0 and old>predicted[k]+2:
+                # The load guard may have held the last packet above the
+                # planned turning point. Close that lag as the path unwinds.
+                # Otherwise the elbow holds until the whole curve has ended.
+                value=max(predicted[k],old-2)
+            elif v>0:
                 value=max(old,min(max(old,value,ahead),value+correction))
             else:
                 value=min(old,max(min(old,value,ahead),value+correction))
         delta=round(value)-old
-        if (k==2 and abs(delta)==1 and v*scale>=12 and
+        if (k==2 and delta==1 and v*scale>=12 and
                 lead<curve.duration and abs(curve.finish[k]-old)>3):
             # Stream two-count spans at cruise. The drive interpolates them
             # at the path speed instead of restarting on each integer count.
@@ -180,13 +189,13 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold
         direction=1 if target>old else -1
         deficit=max(0,(old-r[0])*direction-abs(v)*scale*.085)
         changes[k+1]=target
-        ceiling=FoldRiseSpeeds.ceilings.get(k+1,74) if fold_rise else 74
+        ceiling=speeds.ceilings.get(k+1,74) if isinstance(speeds,SceneSpeeds) else 74
         speeds[k+1]=min(ceiling,max(6,ceil(abs(v)*scale+deficit/.12)))
     return changes,speeds
 
 
 def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,transfer=False,pickup=False,
-                pickup_gap=55,rolling=False,loaded_clock=False):
+                pickup_gap=55,rolling=False,loaded_clock=False,desk_stroke=False):
     arm=Arm.__new__(Arm)
     arm.fd,arm.ids=fd,IDS
     q=curve.start[:]
@@ -308,7 +317,8 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
                 # pause immediately after the joint starts to move.
                 blend=max(0.,min(1.,(3020-pose[2])/50.,(pose[2]-2740)/50.))
                 offset*=1.-blend
-            changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset,fold_rise=loaded_clock)
+            changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset,
+                                          fold_rise=loaded_clock,desk_stroke=desk_stroke)
             if loaded_clock and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
                 # encoder. Shoulder and wrist can still reach the next support.

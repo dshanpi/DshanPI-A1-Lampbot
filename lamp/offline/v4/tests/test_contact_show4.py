@@ -31,7 +31,9 @@ class ContactSceneTest(unittest.TestCase):
             self.assertFalse(recent_return_relief(h))
 
     def test_return_recognizes_held_first_leg(self):
-        from contact_show4 import on_supported_return,relieved_return
+        from contact_show4 import on_supported_return,relieved_return,return_pickup,return_support
+        self.assertTrue(on_supported_return(return_pickup(HIGH)))
+        self.assertTrue(on_supported_return(return_support(HIGH,.71)))
         held=[2176,1563,2145,2809,2592]
         self.assertTrue(on_supported_return(held))
         held[2]-=35
@@ -112,10 +114,20 @@ class ContactSceneTest(unittest.TestCase):
         cruise=[velocity for pose,velocity in samples if 2820<=pose[2]<=2890]
         self.assertTrue(cruise)
         self.assertTrue(all(v[1]>0 and v[2]<-80 and v[3]>0 for v in cruise))
-        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:102,3:134,4:118}))
-        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:135})):
+        position_packet({2:1080,3:2850,4:3160},FoldRiseSpeeds({2:102,3:148,4:118}))
+        for speeds in ({3:108}, SceneSpeeds({3:108}), FoldRiseSpeeds({3:149})):
             with self.assertRaises(ValueError):
                 position_packet({3:2850},speeds)
+
+    def test_lagging_elbow_continues_at_turnaround(self):
+        pose=HIGH[:]
+        pose[2]=2136
+        curve=SimpleNamespace(duration=8.,finish=HIGH,evaluate=lambda t:(pose,[0,0,14,0,0]))
+        previous=HIGH[:]
+        previous[2]=2183
+        feedback=[[n] for n in previous]
+        changes,_=rolling_packet(curve,7.,1.,previous,feedback,fold_rise=True)
+        self.assertEqual(changes,{3:2181})
 
     def test_fold_local_blends_preserve_motion_at_each_splice(self):
         from contact_show4 import folded_look_curve

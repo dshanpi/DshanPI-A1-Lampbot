@@ -45,7 +45,7 @@ def jerk_ramp(u):
         j=a/TJ
         return j*u*u/2,j*u**3/6
     return a*(u-TJ/2),a*(u*u/2-TJ*u/2+TJ**2/6)
-def blend_windows(velocity,minimum):
+def blend_windows(velocity,minimum,*,fixed_speeds=False):
     z=[0.]*5
     use_jerk=[]
     widths=[]
@@ -57,7 +57,7 @@ def blend_windows(velocity,minimum):
         ca,cj=(1/(1-TJ),1/(TJ*(1-TJ))) if edge else (1.875,10/(3**.5))
         for v,w,A,J in zip(old,new,AMAX,JMAX):
             # Extending a short cruise reduces either speed independently.
-            dv=max(abs(v),abs(w),abs(w-v))
+            dv=abs(w-v) if fixed_speeds else max(abs(v),abs(w),abs(w-v))
             width=max(width,ca*dv/A,(cj*dv/J)**.5)
         widths.append(width)
     return widths,use_jerk
@@ -70,16 +70,27 @@ class Curve:
         self.finish=start[:]
         self.points=[start[:]]
         self.velocity=[]
+        durations=[]
         for pose,rate in waypoints:
             guard(within(pose) and 0<rate<=max(80.,max(limits)),'curve knot')
             delta=[b-a for a,b in zip(self.finish,pose)]
             if not any(delta):continue
             duration=max(max(abs(x)/min(speed,rate) for x,speed in zip(delta,limits)),width)
+            durations.append(duration)
             self.velocity.append([x/duration for x in delta])
             self.points.append(pose[:])
             self.finish=pose[:]
         guard(self.velocity,'empty path')
         widths,self.edges=blend_windows(self.velocity,width)
+        if local_blends:
+            # First reserve room for the nominal ramps, then size each ramp
+            # for the actual velocities after short segments were stretched.
+            trial,_=blend_windows(self.velocity,width,fixed_speeds=True)
+            spans=[max(t,(a+b)/2) for t,a,b in zip(durations,trial,trial[1:])]
+            speeds=[[v*t/span for v in row] for row,t,span in zip(self.velocity,durations,spans)]
+            fitted,_=blend_windows(speeds,width,fixed_speeds=True)
+            if all(t>=(a+b)/2 for t,a,b in zip(spans,fitted,fitted[1:])):
+                widths,durations=fitted,spans
         self.width=max(widths)
         self.widths=widths if local_blends else [self.width]*len(widths)
         self.knots=[0.]
@@ -88,7 +99,7 @@ class Curve:
             left,right=self.widths[i:i+2]
             # Centre each blend on its waypoint. Adjacent half windows must
             # fit in the segment; any remaining time is constant velocity.
-            span=max((left+right)/2,max(d/v if v else 0. for d,v in zip(delta,self.velocity[i])))
+            span=max((left+right)/2,durations[i])
             self.knots.append(self.knots[-1]+span+(left-right)/2)
             self.velocity[i]=[d/span for d in delta]
         self.duration=self.knots[-1]+self.widths[-1]
