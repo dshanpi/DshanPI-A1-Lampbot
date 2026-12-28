@@ -156,25 +156,36 @@ class FromLook(Show):
         self.cue_lock=-1
         self.welcomed_back=False
         self.missing_since=None
+        self.loss_duration=None
+        self.played=set()
+        self.intent=None
+        self.intent_since=t
+        self.last_greeting=t
         self.start_cue('stretch',t)
         self.scan_damping=TravelPan()
         self.scan_review_period=.020
         self.phase('waking',t)
         self.c.wake_at=t
 
-    def start_cue(self,name,t):
+    def start_cue(self,name,t,side=1):
         poses={
             'stretch': [(-34,12),(-15,22),(0,0)],
             'hello': [(42,0),(0,0)],
             'recognize': [(-12,-26),(7,-12),(0,0)],
+            'lean': [(-18,22),(-12,28),(0,0)],
+            'listen': [(-20,-14),(-23,-24),(-16,-24),(0,0)],
+            'wonder': [(20,12),(28,21),(12,24),(0,0)],
         }
         pitch,roll=self.neutral[3:]
-        knots=[([*self.neutral[:3],pitch+dp,roll+dr],68) for dp,dr in poses[name]]
-        self.cue_path=Curve(self.neutral,knots,width=.60,local_blends=True)
+        rate={'lean':50,'listen':34,'wonder':40}.get(name,68)
+        knots=[([*self.neutral[:3],pitch+dp,roll+side*dr],rate) for dp,dr in poses[name]]
+        start=[*self.neutral[:3],*self.a.goal[3:]]
+        self.cue_path=Curve(start,knots,width=.60,local_blends=True)
         self.cue_name=name
         self.cue_started=t
         self.cue_time=0.
         self.cue_last=t
+        self.pending_cue=None
         self.events.append((round(t-self.t0,3),name))
 
     def cue_pose(self,t,pan):
@@ -182,15 +193,22 @@ class FromLook(Show):
             return [pan,*self.neutral[1:]]
         dt=t-self.cue_last
         self.cue_last=t
-        if 0<=dt<=.080:
-            self.cue_time+=min(.026,dt)
-        pose=self.cue_path.sample(self.cue_time)
-        # Bus review can withhold a packet. Resume from the accepted command.
-        for i in (3,4):
-            pose[i]=self.a.goal[i]+max(-2,min(2,pose[i]-self.a.goal[i]))
-        if self.cue_time>=self.cue_path.duration and self.a.goal[3:]==self.neutral[3:]:
+        # Commit both wrists together. If a packet was withheld, the curve
+        # resumes at its last accepted sample instead of racing to catch up.
+        if self.pending_cue is not None:
+            when,target=self.pending_cue
+            if self.a.goal[3:]==target:
+                self.cue_time=when
+        if self.cue_time>=self.cue_path.duration:
             self.cue_path=None
             self.cue_name=None
+            return [pan,*self.neutral[1:]]
+        step=min(.026,dt) if 0<=dt<=.080 else 0.
+        when=min(self.cue_time+step,self.cue_path.duration)
+        pose=self.cue_path.sample(when)
+        self.pending_cue=(when,pose[3:])
+        for i in (3,4):
+            pose[i]=self.a.goal[i]+max(-2,min(2,pose[i]-self.a.goal[i]))
         return [pan,*pose[1:]]
 
     def waking_done(self,t):
@@ -199,20 +217,49 @@ class FromLook(Show):
             self.send(pose)
         return self.cue_path is None and super().waking_done(t)
 
+    def contextual_cue(self,t):
+        intent=None
+        if self.waiting_person:
+            if t-self.last_seen>=3.2:
+                intent=('wonder',1)
+        elif t-self.last_seen<=.20 and self.follow.raw is not None:
+            speed=self.follow.velocity
+            subject=getattr(self.follow,'world_rate',0.)
+            if abs(speed)>=42. and subject*(1 if speed>0 else -1)>=24.:
+                intent=('lean',1 if speed>0 else -1)
+            elif abs(speed)<=10. and abs(subject)<=12. and abs(self.follow.raw)<=20.:
+                intent=('listen',1)
+        if intent!=self.intent:
+            self.intent=intent
+            self.intent_since=t
+        if intent is None or self.cue_path is not None or self.timeout-t<=4.5:
+            return
+        name,side=intent
+        dwell={'lean':.65,'listen':1.2,'wonder':.30}[name]
+        if name not in self.played and t-self.intent_since>=dwell and t-self.cue_started>=8.:
+            self.start_cue(name,t,side)
+            self.played.add(name)
+
     def notice_pose(self,t,pan):
         if self.waiting_person:
             if self.missing_since is None:
                 self.missing_since=self.last_seen
-        elif self.cue_lock!=self.pan_resumes and self.cue_path is None:
+            self.loss_duration=None
+        elif self.missing_since is not None and self.loss_duration is None:
+            self.loss_duration=t-self.missing_since
+        if not self.waiting_person and self.cue_lock!=self.pan_resumes and self.cue_path is None:
             if self.timeout-t>4.:
                 if self.pan_resumes==0:
                     self.start_cue('hello',t)
-                elif (not self.welcomed_back and self.missing_since is not None and
-                      t-self.missing_since>=1.45 and t-self.cue_started>=8.):
+                    self.last_greeting=t
+                elif (not self.welcomed_back and self.loss_duration is not None and self.loss_duration>=1.45 and
+                      t-self.last_greeting>=8.):
                     self.start_cue('recognize',t)
                     self.welcomed_back=True
             self.cue_lock=self.pan_resumes
             self.missing_since=None
+            self.loss_duration=None
+        self.contextual_cue(t)
         return self.cue_pose(t,pan)
 
     def recheck(self,t,axis,volts,samples):
@@ -813,7 +860,7 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 t=time.monotonic()
                 scene.tick(current,target)
                 row=scene.report(time.monotonic())
-                row['tracking_input']='generated_bench' if bench is not None else 'lamp_camera'
+                row['tracking_input']=bench.source if bench is not None else 'lamp_camera'
                 row['head_cue']=scene.show.cue_name
                 record(row['phase'],row)
                 period=scene.show.scan_review_period if scene.show.confirm else .020

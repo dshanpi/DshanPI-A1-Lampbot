@@ -321,6 +321,7 @@ class ContactSceneTest(unittest.TestCase):
         self.assertEqual(min(held),max(held))
         self.assertEqual(show.pan_resumes,0)
         self.assertFalse(show.welcomed_back)
+        self.assertNotIn('wonder',show.played)
 
     def test_extended_absence_eases_inward_and_only_welcomes_once(self):
         arm=Arm()
@@ -406,7 +407,7 @@ class ContactSceneTest(unittest.TestCase):
         self.assertEqual(c.phase,'desk_handoff')
         self.assertEqual(c.show_outcome,'followed')
         self.assertEqual(arm.goal,HIGH)
-        self.assertEqual(set(poses),{'stretch','hello','recognize'})
+        self.assertEqual(set(poses),{'stretch','hello','recognize','lean'})
         for cue,rows in poses.items():
             self.assertTrue(all(row[1:3]==HIGH[1:3] for row in rows))
             self.assertGreater(max(row[3] for row in rows)-min(row[3] for row in rows),10)
@@ -417,6 +418,82 @@ class ContactSceneTest(unittest.TestCase):
         self.assertEqual(show.pan_resumes,1)
         self.assertGreater(max(speed),84)
         self.assertLess(min(speed),-84)
+
+    def test_expression_demo_responds_to_stillness_travel_absence_and_return(self):
+        from follow_bench4 import ExpressionTarget
+        arm=Arm()
+        arm.goal=HIGH[:]
+        arm.pan_acc=20
+        arm.update()
+        c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        locked=None
+        target=ExpressionTarget()
+        starts=[]
+        for tick in range(5000):
+            t=tick*.02
+            arm.update()
+            elapsed=0 if locked is None else t-locked
+            frame=target.frame(t,arm.pos[0]) if c.phase in ('look','scan','notice') else {}
+            before=arm.goal[:]
+            last_cue=show.cue_name
+            show.tick(t,frame)
+            if c.phase=='notice':
+                if locked is None:
+                    locked=t
+                if show.cue_name and show.cue_name!=last_cue:
+                    starts.append((show.cue_name,elapsed))
+                self.assertLessEqual(max(abs(p-q) for p,q in zip(before[3:],arm.goal[3:])),2)
+            if show.finished:
+                break
+        self.assertEqual([name for name,_ in starts],['hello','listen','lean','wonder','recognize'])
+        self.assertTrue(30.<=starts[3][1]<36.)
+        self.assertEqual(c.show_outcome,'followed')
+        self.assertEqual(c.phase,'desk_handoff')
+        self.assertEqual(arm.goal,HIGH)
+
+    def test_wrist_clock_waits_for_both_accepted_goals(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.start_cue('lean',0.,-1)
+        for tick in range(1,100):
+            target=show.cue_pose(.02*tick,2200)
+            if target[3:]!=a.goal[3:]:
+                break
+        self.assertNotEqual(target[3:],a.goal[3:])
+        before=show.cue_time
+        for k in range(1,20):
+            self.assertEqual(show.cue_pose(.02*(tick+k),2200)[3:],target[3:])
+        self.assertEqual(show.cue_time,before)
+        a.goal[3:]=target[3:]
+        show.cue_pose(.02*(tick+20),2200)
+        self.assertGreater(show.cue_time,before)
+
+    def test_side_glance_mirrors_roll_and_does_not_take_pan_control(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        traces=[]
+        for side in (-1,1):
+            show.start_cue('lean',0.,side)
+            trace=[]
+            for tick in range(240):
+                pan=HIGH[0]+tick
+                pose=show.cue_pose(.02*tick,pan)
+                self.assertEqual(pose[:3],[pan,*HIGH[1:3]])
+                trace.append((pose[3]-HIGH[3],side*(pose[4]-HIGH[4])))
+                a.goal=pose
+                if show.cue_name is None:
+                    break
+            self.assertIsNone(show.cue_name)
+            self.assertEqual(trace[-1],(0,0))
+            traces.append(trace)
+        self.assertEqual(traces[0],traces[1])
 
     def test_camera_branch_after_measured_look(self):
         for person in (False,True):
