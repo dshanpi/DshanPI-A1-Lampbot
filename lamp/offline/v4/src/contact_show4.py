@@ -57,22 +57,27 @@ def sample_crawl_position(fd,arm,velocity):
 
 
 @contextmanager
-def pan_acceleration(fd,cancelled,record):
-    """Change only ID 1's volatile acceleration byte; restore its measured value."""
+def motion_acceleration(fd,cancelled,record,axis,value,event):
+    """Temporarily set one identified servo's volatile interpolation acceleration."""
     cancelled()
-    before=read(fd,1,41,1)
-    guard(before in (bytes([2]),bytes([3]),bytes([20])),'unexpected pan acceleration')
+    before=read(fd,axis,41,1)
+    guard(before in (bytes([2]),bytes([3]),bytes([value])), 'unexpected '+event)
+    setting=bytes([value])
     try:
-        if before!=bytes([20]):
-            request(fd,1,3,[41,20])
-        guard(read(fd,1,41,1)==bytes([20]),'pan acceleration readback')
-        record('pan_acceleration',dict(prior=before[0],current=20))
+        if before!=setting:
+            request(fd,axis,3,[41,value])
+        guard(read(fd,axis,41,1)==setting,event+' readback')
+        record(event,dict(prior=before[0],current=value))
         yield
     finally:
-        if before!=bytes([20]):
-            request(fd,1,3,[41,before[0]])
-        guard(read(fd,1,41,1)==before,'pan acceleration restore')
-        record('pan_acceleration_restored',dict(current=before[0]))
+        if before!=setting:
+            request(fd,axis,3,[41,before[0]])
+        guard(read(fd,axis,41,1)==before,event+' restore')
+        record(event+'_restored',dict(current=before[0]))
+
+
+def pan_acceleration(fd,cancelled,record):
+    return motion_acceleration(fd,cancelled,record,1,20,'pan_acceleration')
 
 
 class FromLook(Show):
@@ -200,26 +205,29 @@ def fold_rise_check(fd,capture,cancelled,record,ascending):
 def folded_look_curve():
     # Carry the elbow through the shoulder reversal without adding preload.
     # Keep the wrist tucked until the forearm is up, then unwind into HIGH.
-    points=[([2016,1170,3069,2620,2649],56),
-            ([2016,1300,3048,2540,2649],55),
-            ([2016,1380,3015,2520,2649],44),
-            ([2016,1450,2970,2500,2649],40),
-            ([2016,1340,2970,2520,2649],55),
-            ([2016,1130,2970,2660,2649],55),
-            ([2016,1030,2970,2910,2649],63),
-            ([2016,1018,2970,3060,2649],68),
-            ([2016,1010,2945,3110,2649],44),
-            ([2016,985,2910,3170,2649],46),
-            ([2016,1000,2830,3190,2649],44),
-            ([2020,1080,2700,3100,2645],45),
-            ([2050,1130,2570,3120,2620],46),
-            ([2110,1175,2420,3135,2600],48),
-            ([2180,1200,2260,3145,2594],48),
-            ([2217,1200,2175,3160,2592],44),
-            ([2217,1260,2135,3090,2592],50),
-            ([2217,1380,2138,2900,2592],64),
-            ([2217,1450,2138,2780,2592],64),(HIGH,58)]
-    return Curve(FOLD,points)
+    points=[([2016,1170,3069,2620,2649],67),
+            ([2016,1300,3048,2540,2649],65),
+            ([2016,1380,3015,2520,2649],54),
+            ([2016,1450,2970,2500,2649],49),
+            ([2016,1340,2970,2520,2649],65),
+            ([2016,1130,2970,2660,2649],66),
+            ([2016,1008,2970,2910,2649],72),
+            ([2016,995,2970,3050,2649],72),
+            ([2016,1012,2945,3090,2649],60),
+            ([2016,1048,2910,3130,2649],63),
+            ([2016,1100,2830,3197,2649],63),
+            ([2018,1128,2775,3220,2648],63),
+            ([2020,1140,2700,3150,2645],63),
+            ([2050,1130,2570,3120,2620],64),
+            ([2110,1175,2420,3135,2600],64),
+            ([2180,1200,2260,3145,2594],64),
+            ([2217,1200,2175,3160,2592],58),
+            ([2217,1260,2135,3090,2592],58),
+            ([2217,1380,2138,2900,2592],72),
+            ([2217,1450,2138,2780,2592],72),(HIGH,69)]
+    # This loaded path uses a faster pitch group within the existing drive
+    # speed words. The trajectory still uses the shared jerk-limited clock.
+    return Curve(FOLD,points,limits=(68.,66.,63.,74.,32.))
 
 
 def forearm_check(fd,capture,cancelled,record):
@@ -228,7 +236,8 @@ def forearm_check(fd,capture,cancelled,record):
     at_fold(h)
     curve=folded_look_curve()
     try:
-        coordinated(fd,h,capture,cancelled,record,curve,full=True,rolling=True,loaded_clock=True)
+        with motion_acceleration(fd,cancelled,record,3,12,'elbow_acceleration'):
+            coordinated(fd,h,capture,cancelled,record,curve,full=True,rolling=True,loaded_clock=True)
     except RuntimeError as err:
         if str(err) in ('elbow failed to break away','elbow high-drive window elapsed',
                         'current or drive limit','excess group tracking error'):

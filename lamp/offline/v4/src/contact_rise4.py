@@ -301,6 +301,12 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             offset=max(-4.,min(4.,.85*(residual-elbow_bias)))
             if velocity[2]<0:
                 offset=max(-3.,min(3.,.08*(velocity[2]*scale-elbow_speed)))
+            if loaded_clock and velocity[2]<0:
+                # Near breakaway the shaft can advance in a burst. Removing
+                # that velocity spike from the reference avoids a command
+                # pause immediately after the joint starts to move.
+                blend=max(0.,min(1.,(3020-pose[2])/50.,(pose[2]-2740)/50.))
+                offset*=1.-blend
             changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset)
             if loaded_clock and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
@@ -320,7 +326,7 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             q=target
         if clock>=curve.duration:
             from trajectory4 import READ, DESK, HIGH, LOOK, diff
-            if curve.finish==READ:measured=diff(p,DESK)<=22
+            if curve.finish==READ:measured=diff(p,DESK)<=22 and not any(r[1] for r in h['feedback'])
             elif curve.finish==HIGH:measured=diff(p,LOOK)<=28
             else:measured=max(gap)<=36
             stable=stable+1 if measured and h['raw_goals']==curve.finish and not any(r[5] for r in h['feedback']) else 0

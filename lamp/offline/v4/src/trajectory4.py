@@ -59,8 +59,9 @@ def blend_clock(velocity,width):
             width=max(width,ca*dv/A,(cj*dv/J)**.5)
     return width,use_jerk
 class Curve:
-    def __init__(self,start,waypoints,width=.76):
+    def __init__(self,start,waypoints,width=.76,limits=LIMITS):
         guard(.5<=width<=1.2 and within(start),'curve source')
+        guard(len(limits)==5 and all(isfinite(v) and v>0 for v in limits),'axis speed limits')
         self.width=width
         self.start=start[:]
         self.finish=start[:]
@@ -70,7 +71,7 @@ class Curve:
             guard(within(pose) and 0<rate<=80,'curve knot')
             delta=[b-a for a,b in zip(self.finish,pose)]
             if not any(delta):continue
-            duration=max(max(abs(x)/min(speed,rate) for x,speed in zip(delta,LIMITS)),width)
+            duration=max(max(abs(x)/min(speed,rate) for x,speed in zip(delta,limits)),width)
             self.velocity.append([x/duration for x in delta])
             self.points.append(pose[:])
             self.finish=pose[:]

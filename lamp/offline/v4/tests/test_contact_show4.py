@@ -82,6 +82,22 @@ class ContactSceneTest(unittest.TestCase):
                         raise RuntimeError('cancel')
             self.assertEqual(memory,[original])
 
+    def test_loaded_rise_restores_elbow_interpolation_on_abort(self):
+        from contact_show4 import motion_acceleration
+        memory={3:2}
+        def read_byte(fd,axis,reg,size):
+            self.assertEqual((axis,reg,size),(3,41,1))
+            return bytes([memory[axis]])
+        def write_byte(fd,axis,op,data):
+            self.assertEqual((axis,op,data[0]),(3,3,41))
+            memory[axis]=data[1]
+        with patch('contact_show4.read',read_byte),patch('contact_show4.request',write_byte):
+            with self.assertRaisesRegex(RuntimeError,'abort'):
+                with motion_acceleration(None,lambda:None,lambda *_:None,3,12,'elbow_acceleration'):
+                    self.assertEqual(memory[3],12)
+                    raise RuntimeError('abort')
+        self.assertEqual(memory,{3:2})
+
     def test_recenter_requires_stationary_verified_scan_pose(self):
         q=[HIGH[0]+150,*HIGH[1:]]
         h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,
