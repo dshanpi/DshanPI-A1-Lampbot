@@ -2,13 +2,20 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from contact_show4 import FromLook, at_desk, daily_start, held_scan_return, pan_acceleration
+from contact_show4 import FromLook, at_desk, daily_start, held_scan_return, pan_acceleration, pan_speed_word
 from contact_rise4 import rolling_packet
 from simulate import Arm, image
 from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_positive_crawl_blends_into_cruise(self):
+        words=[pan_speed_word(v,2100,2100,2101) for v in range(1,41)]
+        self.assertEqual(words,sorted(words))
+        self.assertEqual(words[9],10)
+        self.assertEqual(words[-1],110)
+        self.assertLess(max(b-a for a,b in zip(words,words[1:])),14)
+
     def test_pan_setting_restores_only_measured_acceleration_even_on_abort(self):
         for original in (2,3,20):
             memory=[original]

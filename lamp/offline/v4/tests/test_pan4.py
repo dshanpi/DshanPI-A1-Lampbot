@@ -31,6 +31,7 @@ class TestPan(unittest.TestCase):
                 a.feedback[0][0]=previous
                 q=damper.step(a,1+i*.02,2100+i*.48*direction)
                 self.assertIn(direction*(q-previous),(0,1,2))
+                self.assertLessEqual(abs(q-(2100+i*.48*direction)),6.5)
                 a.goal[0]=q
 
     def trace(self, start=2080, direction=1, damping=False, mode='edge', seconds=7):

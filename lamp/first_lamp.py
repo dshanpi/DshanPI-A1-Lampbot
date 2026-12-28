@@ -247,21 +247,31 @@ def demo(fd, profile):
             if arm.travel([yaw(left),yaw(right),profile['look']],40,found):
                 print('跟随',flush=True)
                 end = time.monotonic()+60
-                last_hit = time.monotonic()
+                last_hit = last
+                waiting = False
                 pos,vel,acc = float(arm.goal[0]),0.,0.
                 while time.monotonic()<end:
                     tick = time.monotonic()
-                    _,x = camera.observation()
+                    stamp,x = camera.observation()
+                    if tick-last_hit>=.42 and not waiting:
+                        waiting,seen = True,0
+                    if stamp>last:
+                        seen = seen+1 if x is not None and stamp-last<.4 else int(x is not None)
+                        last = stamp
+                        if x is not None and tick-stamp<.21:
+                            last_hit = stamp
+                            if seen>=3:waiting=False
                     demand = 0.
-                    if x is not None:
-                        last_hit = tick
+                    if x is not None and tick-stamp<.21 and not waiting:
                         err = x-.5
                         if abs(err)>.045:
                             demand = max(-52.,min(52.,err*145))*math.copysign(1,right-left)
-                    if tick-last_hit>1.4:break
                     wanted = max(-120.,min(120.,(demand-vel)*5))
                     acc += max(-12.,min(12.,wanted-acc))
+                    previous = vel
                     vel = max(-55.,min(55.,vel+acc*.02))
+                    if demand==0. and (previous*vel<=0 or abs(vel)<.5):
+                        vel=acc=0.
                     target = pos+vel*.02
                     pos = max(min(left,right),min(max(left,right),target))
                     if pos!=target:vel=acc=0.

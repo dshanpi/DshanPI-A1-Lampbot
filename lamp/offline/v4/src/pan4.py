@@ -18,16 +18,30 @@ class TravelPan(PanCompliance):
             self.rate=0.
             return q
         delta=path-prior
-        if abs(delta)<.03:return q
+        if abs(delta)<.03:
+            old=a.goal[0]
+            if delta==0:return old
+            return clamp(q,old,old+1) if delta>0 else clamp(q,old-1,old)
         # The drive needs a target ahead of its moving internal reference.
         # Bound the lead and never reverse the command to apply damping.
         speed=delta/(t-stamp)
         dt=t-stamp
         previous_rate=getattr(self,'rate',0.)
         self.rate=previous_rate+(a.pos[0]-prior_pos-previous_rate*dt)/(.070+dt)
+        if 3.<=abs(speed)<=18.:
+            # Stream pairs of counts at the planned motor speed. The
+            # reference stays ahead between packets, including at 12/s.
+            old=a.goal[0]
+            lead=clamp(.30*speed,-5.,5.)
+            if speed<0:
+                # Feed encoder velocity back into the lead. A fast release
+                # after static friction reduces the next commanded advance.
+                lead=clamp(lead+.16*(speed-self.rate),-6.,0.)
+            dest=round(path+lead)
+            advance=(dest-old)*(1 if speed>0 else -1)
+            if advance<2:return old
+            return clamp(old+(2 if speed>0 else -2),RIGHT,LEFT)
         if speed>0:
-            # On this assembly the increasing-count sweep already tracks
-            # well. Additional velocity correction made it less even.
             return clamp(q,a.goal[0],min(LEFT,a.goal[0]+2))
         lead=clamp(.085*speed,-2.5,2.5)
         old=a.goal[0]
@@ -129,7 +143,8 @@ class PanFollow(CenterFollow):
             self.request = 0.
         else:
             desired = clamp(desired, lo, hi)
-            tau = .080 if abs(desired) < 34 and self.velocity * desired > 0 else .045
+            slow = clamp((34.-abs(desired))/20.,0.,1.)
+            tau = .045 + .105*slow
             self.request += (1. - math.exp(-dt / tau)) * (desired - self.request)
         self.request = clamp(self.request, lo, hi)
         v, acc = s_curve(self.velocity, self.acceleration, self.request, dt)

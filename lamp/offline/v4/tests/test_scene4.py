@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace as S
 from trajectory4 import *
 from simulate import start,simulate,Arm,image
-from scene4 import Show, PERSON_LOSS_SECONDS
+from scene4 import Show
 from recovery import Recovery
 from servo import position_packet
 
@@ -56,23 +56,35 @@ class TestShow(unittest.TestCase):
     def test_lost(self):
         a,c,r=start(seconds=60)
         locked=last_observed=return_started=None
-        for j in range(1,5000):
+        parked=None
+        resumed_positions=[]
+        for j in range(1,9000):
             t=j*.02
             a.update()
             # Keep the camera alive during loss to distinguish missing people
             # from a lost camera. One short occlusion is followed by reacquisition.
             d={'valid':False,'stamp':t-.04}
-            if c.phase=='scan' or (c.phase=='notice' and (t-locked<1 or 2<t-locked<3)):
-                d=image(t,a.pos[0],2225)
+            if c.phase=='scan' or (c.phase=='notice' and (t-locked<1 or 6<t-locked<8)):
+                d=image(t,a.pos[0],2100 if locked is not None and t-locked>6 else 2225)
                 last_observed=d['stamp']
+            elif locked is not None and 3.<t-locked<3.31 and j%4==0:
+                d=image(t,a.pos[0],2100)
             r.tick(t,d)
+            if locked is not None and 1.6<t-locked<6:
+                if parked is None:parked=a.goal[0]
+                self.assertTrue(r.waiting_person)
+                self.assertEqual(a.goal[0],parked)
+            if locked is not None and 6.5<t-locked<8:
+                resumed_positions.append(a.goal[0])
             if c.phase=='notice' and locked is None:locked=t
             if c.phase in ('front','to_read') and return_started is None:return_started=t
             if r.finished:break
         self.assertTrue(r.finished and c.detected and not c.greeted)
         self.assertEqual(c.show_outcome,'lost_person')
-        self.assertGreater(last_observed-locked,2.8)
-        self.assertAlmostEqual(return_started-last_observed,PERSON_LOSS_SECONDS,delta=.04)
+        self.assertGreater(last_observed-locked,7.8)
+        self.assertEqual(r.pan_resumes,1)
+        self.assertGreater(max(resumed_positions)-min(resumed_positions),10)
+        self.assertAlmostEqual(return_started-locked,60.,delta=.04)
         self.assertEqual(a.goal,READ)
         self.assertLessEqual(diff(a.pos,DESK),22)
         self.assertEqual(a.torque,[1]*5)

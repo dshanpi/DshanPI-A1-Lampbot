@@ -192,7 +192,7 @@ def launch(resume):
               and 0 <= time.time()-h['at'] < 1.5 and h['session']==previous['session'], 'passive handoff')
         if resume in (16,17):
             from contact_show4 import at_desk
-            at_desk(h)
+            at_desk(h,75 if resume==16 else 0)
         elif resume==15:
             from contact_show4 import daily_start
             daily_start(h)

@@ -38,6 +38,8 @@ class Session:
         h['stock_verified']=bool(getattr(c.a,'stock_verified',False))
         if 'held_supply_review' in self.motion_io:h['held_supply_review']=self.motion_io['held_supply_review']
         h['seconds_left']=max(0,math.ceil(self.show.timeout-t)) if c.phase=='notice' else 0
+        h['waiting_person']=c.phase=='notice' and self.show.waiting_person
+        h['pan_resumes']=self.show.pan_resumes
         if self.show.confirm:
             h.update(phase='recheck',light='dim',tracking=False,following=False)
         elif c.phase in ('fold','rise','to_look'):

@@ -40,6 +40,8 @@ if __name__=='__main__':
         for mode in ('ref','new'):
             stage=f'pan_{mode}_{n}'
             samples=[(r['at'],r['data']) for r in rows if r['stage']==stage+'_sample']
-            for rate in (24,-24,-48,48):
+            slow=sum(abs(r['velocity']-12)<.01 for _,r in samples)>=8
+            rates=(12,-12,24,-24,-48,48) if slow else (24,-24,-48,48)
+            for rate in rates:
                 cnt,mean,rms,still=score(samples,rate)
                 print(f'{stage:10} {rate:4} {cnt:7} {mean:15.1f} {rms:19.1f} {still:15.1f}')

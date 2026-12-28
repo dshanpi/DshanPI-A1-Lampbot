@@ -26,7 +26,11 @@ def pan_speed_word(velocity,goal,reference,target):
     lag=max(0,direction*(goal-reference))
     speed=abs(velocity)
     if velocity>0:
-        return CAPS[1]
+        # One-count advances at walking pace should not each start at full
+        # slew. Restore the measured cruise setting at 24 counts/s.
+        blend=max(0.,min(1.,(speed-12.)/12.))
+        crawl=max(6.,speed+min(8.,2.*max(0,lag-3)))
+        return min(CAPS[1],round(crawl+(CAPS[1]-crawl)*blend*blend*(3.-2.*blend)))
     if speed<=32:
         return min(CAPS[1],max(6,round(speed+4*max(0,lag-3))))
     return min(CAPS[1],max(8,round(1.12*speed+5*lag+3)))
@@ -110,17 +114,25 @@ class FromLook(Show):
             self.finished=True
 
 
-def at_desk(h):
-    guard(h['torque_on']==h['locked']==[1]*5 and h['raw_goals']==READ and
-          h['actual_caps']==[1000]*5 and diff(h['ticks'],DESK)<=22 and
+def at_desk(h,pan_allowance=0):
+    pan=h['raw_goals'][0]-READ[0]
+    expected=[DESK[0]+pan,*DESK[1:]]
+    guard(h['torque_on']==h['locked']==[1]*5 and h['raw_goals'][1:]==READ[1:] and
+          abs(pan)<=pan_allowance and h['actual_caps']==[1000]*5 and diff(h['ticks'],expected)<=22 and
           all(not r[1] and not r[4] and not r[5] for r in h['feedback']),
           'verified desktop position required')
 
 
 def pan_comparison(fd,capture,cancelled,record):
     h=capture('pan_check_entry')
+    at_desk(h,75)
+    if h['raw_goals']!=READ:
+        from contact_rise4 import coordinated
+        coordinated(fd,h,capture,cancelled,record,Curve(h['raw_goals'],[(READ,24)]),full=True,rolling=True)
+        h=capture('pan_check_center')
     at_desk(h)
-    path=Curve(READ,[([READ[0]+d,*READ[1:]],v) for d,v in ((72,24),(0,24),(-72,48),(0,48))])
+    path=Curve(READ,[([READ[0]+d,*READ[1:]],v) for d,v in
+                     ((36,12),(0,12),(72,24),(0,24),(-72,48),(0,48))])
     def run(label,tuned):
         filt=TravelPan() if tuned else PanCompliance()
         goal=READ[:]

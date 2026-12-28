@@ -14,7 +14,7 @@ from exit4 import END,REBOOT_REST,SUPPORT,identified,same_support
 
 # Keep the pose briefly if someone is occluded. PanFollow already ramps the
 # pan speed to zero on stale detections before this dwell expires.
-PERSON_LOSS_SECONDS = 2.0
+PAN_HOLD_DELAY = .42
 
 # Extra *measured* folded start after a verified one-way retraction. Never
 # substitute a folded position based on elbow angle alone.
@@ -225,6 +225,8 @@ class Show:
         self.progress=ElbowProgress()
         self.seen=[]
         self.last_seen=-100.
+        self.waiting_person=False
+        self.pan_resumes=0
         self.confirm=0
         self.last_wrist4_review=-100.
         self.review_axes=set()
@@ -377,14 +379,19 @@ class Show:
     def observe(self,t,d):
         pair=error(d,t,True)
         self.seen=[r for r in self.seen if t-r[0]<.40]
+        if self.waiting_person and not pair and self.seen and self.last_seen<d.get('stamp',0)<=t:
+            self.seen.clear()
         if not pair or d['stamp']<=self.last_seen:return
         self.last_seen=d['stamp']
         if self.seen and self.seen[-1][1]!=pair[0]:self.seen.clear()
         self.seen.append((self.last_seen,*pair))
         self.c.valid_samples+=1
-    def lock(self,t,dt):
+    def confirmed_person(self,t):
         last=self.seen[-3:]
-        if len(last)<3 or t-self.last_seen>.20 or max(r[2] for r in last)-min(r[2] for r in last)>52:return False
+        return len(last)==3 and t-self.last_seen<=.20 and max(r[2] for r in last)-min(r[2] for r in last)<=52
+    def lock(self,t,dt):
+        if not self.confirmed_person(t):return False
+        last=self.seen[-3:]
         self.follow.reset()
         if self.path and dt>0:
             # Continue from the last issued scan sample, including its sub-tick
@@ -532,11 +539,14 @@ class Show:
                 paused=t-self.review_started
                 self.limit+=paused
                 if self.path:self.deadline+=paused
-                if c.phase=='notice':self.timeout+=paused
             return
         cruise_path=self.path if c.phase in ('rise','fold','to_read','to_look') else None
         ceiling=self.recovery_ceiling(t,cruise_path)
         self.follow.record(t,a.pos[0])
+        if c.phase=='notice' and not self.waiting_person and t-self.last_seen>=PAN_HOLD_DELAY:
+            self.waiting_person=True
+            self.follow.stop_motion()
+            self.seen.clear()
         if c.phase in ('look','scan','notice'):self.observe(t,d)
         if c.phase in ('look','scan'):self.lock(t,dt)
         if self.path:
@@ -551,21 +561,25 @@ class Show:
             c.search_at=t
             self.plan('scan',[([x,*a.goal[1:]],64) for x in (LEFT,RIGHT,LOOK[0])],t)
         elif c.phase=='notice':
-            if t<self.timeout:
+            if self.waiting_person and t<self.timeout and self.confirmed_person(t):
+                self.waiting_person=False
+                self.pan_resumes+=1
+                self.follow.key=None
+                self.follow.locked=False
+                for stamp,key,offset in self.seen[-3:]:
+                    self.follow.see(t,stamp,(key,offset))
+            if not self.waiting_person and t<self.timeout:
                 self.follow.see(t,d.get('stamp',0),error(d,t,True))
             old=a.goal[0]
-            q=self.follow.drive(a,t,remaining=self.timeout-t)
+            q=old if self.waiting_person else self.follow.drive(a,t,remaining=self.timeout-t)
             if hasattr(c,'tracker'):
                 c.tracker.err=self.follow.err if t-self.last_seen<.28 else None
             if q!=old and self.send([q,*a.goal[1:]]):
                 self.follow.travel+=abs(a.goal[0]-old)
                 c.pan_steps+=1;c.last_pan=t
             if self.follow.raw is not None:c.best_error=min(c.best_error,abs(self.follow.raw))
-            if t-self.last_seen>=PERSON_LOSS_SECONDS and abs(self.follow.velocity)<1.:
-                c.show_outcome='lost_person'
-                self.returning(t)
-            elif t>=self.timeout and abs(self.follow.velocity)<1.:
-                person_present=t-self.last_seen<.28 and len(self.seen)>=3
+            if t>=self.timeout and abs(self.follow.velocity)<1.:
+                person_present=not self.waiting_person and t-self.last_seen<.28 and len(self.seen)>=3
                 c.show_outcome='followed' if person_present else 'lost_person'
                 if person_present and abs(self.seen[-1][2])<65:
                     c.greet_at=t
