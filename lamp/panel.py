@@ -123,6 +123,7 @@ def show_library(_):
             buttons[key].connect('clicked',lambda *_:dlg.response(Gtk.ResponseType.CLOSE))
     caption(body,'日常照明    ·    随昼夜变光使用北京时间')
     pair(('book','screen','moon','daylight'))
+    pair(('sunrise',))
     caption(body,'小表情    ·    约 4 到 6 秒后回到常亮')
     pair(('stretch','curious','cheer','nap'))
     caption(body,'放松    ·    呼吸 1 分钟，或工作 20 分钟后柔光提醒 20 秒')

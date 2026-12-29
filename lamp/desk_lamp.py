@@ -8,6 +8,7 @@ from vision import CAM,RKNNLite,ROOT
 cv2.setNumThreads(2)
 import socket
 import moods
+from startup_light import StartupLight
 from light_program import program,Fade,rgb
 from optic_witness4 import CameraTap
 class Preview:
@@ -331,7 +332,11 @@ def main():
     pattern_writes=0
     boot_mood=boot.get('mood_start')
     previous_mood=None
-    opening=boot['mode']=='on' or (boot['mode']=='auto' and not scene_status() and boot.get('intent') in ('smart','read'))
+    startup_scene=os.environ.get('LAMP_STARTUP_SCENE','')
+    welcome=StartupLight(startup_scene,ROOT,Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                         boot,CFG.stat().st_mtime_ns,start,time.time())
+    opening=not startup_scene and (boot['mode']=='on' or (
+        boot['mode']=='auto' and not scene_status() and boot.get('intent') in ('smart','read')))
     try:
         while not stop.is_set():
             c=config()
@@ -346,7 +351,13 @@ def main():
             kind=''
             rot=0
             act=scene_status()
-            need_camera,_=light_policy(c,act,time.time())
+            if welcome.scene:
+                c=welcome.apply(c,CFG.stat().st_mtime_ns,act,t)
+            # Use monotonic elapsed time for the ephemeral scene's wall-clock API.
+            wall=welcome.wall+(t-welcome.start) if welcome.scene else time.time()
+            need_camera,_=light_policy(c,act,wall)
+            if welcome.scene=='meet' and t-welcome.start<4.:
+                need_camera=False
             need_camera=hello.camera(c,t) or need_camera
             sample_background=camera_tap.demand(t)
             if not need_camera:
@@ -415,7 +426,7 @@ def main():
                 elif act['light']=='attention':level=max(min(3,c['brightness']),level)
                 elif act['light']=='full':level=c['brightness']
                 elif act['light']=='dim':level=min(3,c['brightness'])
-            _,fixed=light_policy(c,act,time.time())
+            _,fixed=light_policy(c,act,wall)
             if fixed is not None:level=fixed
             if opening and (t-start>=5.2 or c!=boot or need_camera):opening=False
             if opening and level:
@@ -426,11 +437,11 @@ def main():
             if hello.phase:tint,level=hello.tick(c,t,p.n>=3 and bool(cap) and not err and 0<=t-last_frame<=.45)
             if act and act['light'] in ('full','curious','settle') and prior and level>prior[1]:
                 level=min(level,prior[1]+2)
-            timed=program(c,time.time())
+            timed=program(c,wall)
             if timed is not None:_,tint,level,_=timed
             smooth=bool(timed or (c['mode']=='on' and not hello.phase and not opening))
             pixels=fade.update(rgb(tint,level,COLORS),t,smooth)
-            wall=time.time()
+            wall=welcome.wall+(t-welcome.start) if welcome.scene else time.time()
             key=moods.mode(c,wall)
             present=bool(cap and not err and xy is not None and p.n>=3 and 0<=t-last_frame<.45)
             if key=='meet':
@@ -450,6 +461,7 @@ def main():
                 pattern={'greet':'cheer','tilt':'curious','listen':'curious','shy':'nap','agree':'stretch','disagree':'curious','delight':'cheer','farewell':'cheer'}
                 buf=moods.render(pixels,pattern.get(act.get('style'),'cheer'),max(0.,t-act['gesture_at']),1e3)
             else:buf=moods.render(pixels,key,wall-c.get('mood_start',wall),t-reaction.event,reaction)
+            buf=welcome.first_light(buf,t)
             if buf!=current_pixels:
                 if os.write(fd,buf)!=len(buf):raise IOError('short LED write')
                 current_pixels=buf
@@ -465,7 +477,7 @@ def main():
             if t-last_report>.4:
                 last_report=t
                 watchdog()
-                save(STATE,dict(at=time.time(),opening=opening,hello=hello.phase,welcomed=hello.found and c.get('intent')=='hello',intent=c.get('intent',c['mode']),mode=c['mode'],brightness=level,color=tint,frames=n,hits=hits,
+                save(STATE,dict(at=time.time(),startup_scene=welcome.scene,opening=opening,hello=hello.phase,welcomed=hello.found and c.get('intent')=='hello',intent=c.get('intent',c['mode']),mode=c['mode'],brightness=level,color=tint,frames=n,hits=hits,
                    detected=xy is not None and p.n>=3,confidence=round(conf,3),rotation=rot*90,target=kind if xy is not None else None,
                    seen_seconds_ago=None if p.seen is None else round(t-p.seen,1),
                    program=timed[0] if timed else '',remaining=timed[3] if timed else 0,

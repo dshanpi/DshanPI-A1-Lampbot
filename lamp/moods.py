@@ -5,8 +5,8 @@ N=35
 LABELS={'book':'纸书阅读','screen':'屏幕陪伴','moon':'夜间微光','daylight':'随昼夜变光',
         'stretch':'伸懒腰','curious':'好奇张望','cheer':'开心回应','nap':'打个哈欠',
         'breathe':'呼吸放松','resteyes':'远眺提醒','company':'举手互动','arrival':'回家问好',
-        'meet':'睡醒互动'}
-DUR={'stretch':5,'curious':6,'cheer':4,'nap':6,'breathe':60,'resteyes':1220,'company':60,'arrival':60,'meet':60}
+        'meet':'睡醒互动','sunrise':'晨光渐亮'}
+DUR={'stretch':5,'curious':6,'cheer':4,'nap':6,'breathe':60,'resteyes':1220,'company':60,'arrival':60,'meet':60,'sunrise':18}
 CAM=('company','arrival','meet')
 MEET_PHASES={'wake':'睡醒眨眼','seek':'灯光张望','hello':'见面问好','look':'光斑跟随',
              'wave':'举手回应','settle':'恢复照明'}
@@ -196,6 +196,14 @@ def meet_frame(base,age,since,reaction):
     return bytes(out)
 
 def render(base,key,age,since,reaction=None):
+    if key=='sunrise':
+        progress=smooth(age/DUR['sunrise'])
+        out=bytearray()
+        for i in range(N):
+            radius=abs(2*i/(N-1)-1)
+            glow=.08+.92*smooth((1.55*progress-.55*radius))
+            out.extend(round(channel*glow) for channel in base)
+        return bytes(out)
     if key=='meet':return meet_frame(base,age,since,reaction)
     if key in CAM and 0<=since<4:key,age='cheer',since
     if key not in ('stretch','curious','cheer','nap','breathe'):return bytes(base)*N
