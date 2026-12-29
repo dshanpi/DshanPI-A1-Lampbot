@@ -828,6 +828,28 @@ class ContactSceneTest(unittest.TestCase):
         self.assertFalse(show.smooth_follow_words(q,{1:72,4:100}))
         self.assertFalse(show.follow_speed_words)
 
+    def test_breakaway_boost_requires_remaining_shaft_travel(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.cue_path=None
+        show.last=1.02
+        for direction in (-1,1):
+            q=a.goal[:]
+            for k in (0,3):
+                q[k]+=direction
+            show.follow_speed_words={i:(1.,a.goal[i-1],direction,32,.98) for i in (1,4)}
+            for ahead in (0,1,-1):
+                for k in (0,3):
+                    a.pos[k]=q[k]+direction*ahead
+                    a.feedback[k][0]=a.pos[k]
+                words=show.smooth_follow_words(q,{1:78,4:90})
+                expected=(78,90) if ahead<0 else (37,39)
+                self.assertEqual((words[1][3],words[4][3]),expected,(direction,ahead))
+
     def test_word_drop_eases_only_for_a_lagging_shaft_and_obeys_caller_cap(self):
         a=Arm()
         a.goal=HIGH[:]

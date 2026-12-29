@@ -629,8 +629,11 @@ class FromLook(Show):
                     feedback=direction*(self.a.feedback[k][0]-self.a.pos[k])
                     shaft_speed=(self.pitch_shaft_rate if wrist else self.follow.servo_filter.shaft_rate)
                     planned=abs(self.face_speed if wrist else self.follow.velocity)
+                    travel=direction*(q[k]-self.a.pos[k])
+                    # A shaft already at or beyond the new target has no
+                    # breakaway travel left in the commanded direction.
                     take_up=(self.last-turned<=.22 and feedback<(4 if wrist else 2)
-                             and direction*shaft_speed<8. and direction*(q[k]-self.a.pos[k])<=(8 if wrist else 5))
+                             and direction*shaft_speed<8. and 0<travel<=(8 if wrist else 5))
                     if not take_up:
                         speed=min(speed,last_speed+max(1,round(rate*gap)))
                     # A low speed word can also park the interpolator in the
