@@ -9,6 +9,43 @@ from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_projection_bounds_turn_correction_and_leaves_small_sweeps_unchanged(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        show=FromLook(SimpleNamespace(a=a,phase='read',queue=[],reason=''),0.,'greet',60)
+        show.face_solution={'pitch_ticks':2668}
+        show.filtered_pitch=2668.
+        show.subject_pitch_rate=10.
+        show.pitch_rate_peak=30.
+        show.subject_pitch_accel=-100.
+        self.assertAlmostEqual(show.projected_pitch(.06),2670.)
+        show.cue_path=None
+        self.assertAlmostEqual(show.projected_pitch(.06),2665.)
+        self.assertAlmostEqual(show.projected_pitch(.21),2670.2)
+        show.subject_pitch_accel=100.
+        self.assertAlmostEqual(show.projected_pitch(.06),2675.)
+        show.pitch_rate_peak=9.
+        self.assertAlmostEqual(show.projected_pitch(.06),2670.)
+        show.pitch_rate_peak=30.
+        show.face_solution=None
+        self.assertAlmostEqual(show.projected_pitch(.06),2670.)
+
+    def test_stop_scan_retains_each_raw_reply_without_reusing_missing_axes(self):
+        from contact_show4 import stop_scan
+        self.assertIsNone(stop_scan(None))
+        replies={i:bytearray(31) for i in range(1,6)}
+        replies[4][22:24]=bytes((52,40))
+        full=stop_scan((1.,replies))
+        self.assertTrue(full['complete'])
+        self.assertEqual((full['replies'][3]['volts'],full['replies'][3]['temp']),(5.2,40))
+        del replies[5]
+        replies[4][23]=23
+        partial=stop_scan((2.,replies))
+        self.assertFalse(partial['complete'])
+        self.assertEqual(len(partial['replies']),4)
+        self.assertEqual(full['replies'][3]['raw'][23],40)
+
     def test_return_relief_requires_current_trace_and_matching_readback(self):
         import json
         from tempfile import TemporaryDirectory
@@ -700,6 +737,76 @@ class ContactSceneTest(unittest.TestCase):
             trigger(2.25)
         self.assertEqual(a.commands,[])
 
+    def test_waking_repeated_pitch_voltage_stays_latched_after_clean_short_reads(self):
+        a=Arm()
+        a.goal=[2217,1485,2160,2658,2592]
+        a.update()
+        a.pos=[2216,1501,2168,2656,2594]
+        a.current_load=[0,136,72,31,28]
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+        show=FromLook(c,0.,'greet',60)
+        replies=[[ms,5.2,23,0,0] for ms in (34,60,86)]
+        full=[1,2,98,10,0,0,100,0,232,3,0,0,0,0,0,1,96,10,0,0,31,0,52,23,0,0,0,98,10,1,0]
+        a.last_anomaly=dict(id=4,samples=replies,short_frames=replies,full_confirmation=dict(payload=full))
+        show.recheck(2.43,4,4.8,replies)
+        for i in range(12):
+            show.run(2.54+.02*i,{})
+        self.assertEqual((c.phase,show.confirm),('waking',0))
+        with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+            show.recheck(3.688,4,4.7,replies)
+        self.assertEqual(c.phase,'fault_hold')
+        self.assertEqual(a.commands,[])
+
+    def test_stationary_wake_repeat_requires_unchanged_verified_hold_and_latches_third(self):
+        for case in ('healthy','write','shift','load','moving','weak','early','alarm','during','third','late_low'):
+            with self.subTest(case=case):
+                a=Arm()
+                a.goal=[2217,1485,2160,2658,2592]
+                a.update()
+                a.steps=73
+                a.pos=[2216,1501,2168,2656,2594]
+                a.current_load=[0,136,72,31,28]
+                c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+                show=FromLook(c,0.,'greet',60)
+                def trigger(t,v):
+                    replies=[[ms,5.2,23,0,0] for ms in (34,60,86)]
+                    full=[1,2,98,10,0,0,100,0,232,3,0,0,0,0,0,1,96,10,0,0,31,0,52,23,0,0,0,98,10,1,0]
+                    raw=full[:]
+                    raw[22]=round(10*v)
+                    if case=='alarm':raw[25]=1
+                    a.last_anomaly=dict(id=4,volts=v,samples=replies,trigger_payload=raw,
+                        short_frames=[dict(ms=r[0],payload=[52,23,0,0,0]) for r in replies],
+                        full_confirmation=dict(payload=full))
+                    show.recheck(t,4,v,replies)
+                trigger(2.43,4.8)
+                self.assertEqual(show.confirm,12)
+                if case!='during':
+                    for i in range(12):
+                        a.volts[2]=5. if case=='weak' and i==4 else 5.2
+                        show.run(2.54+.02*i,{})
+                if case!='moving':show.cue_path=None
+                if case=='write':a.steps+=1
+                if case=='shift':a.pos[0]+=3
+                if case=='load':a.current_load[3]=128
+                if case not in ('healthy','third','late_low'):
+                    with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+                        trigger(2.82 if case=='early' else 3.688,4.7)
+                else:
+                    trigger(3.688,4.7)
+                    self.assertEqual(show.confirm,12)
+                    if case=='late_low':
+                        a.volts[1]=5.
+                        with self.assertRaisesRegex(RuntimeError,'unstable wake'):
+                            show.tick(3.80,{})
+                    else:
+                        for i in range(12):
+                            show.run(3.80+.02*i,{})
+                        self.assertEqual(show.confirm,0)
+                        if case=='third':
+                            with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+                                trigger(4.10,4.8)
+                self.assertFalse(a.commands)
+
     def test_resume_speed_requires_consecutive_measured_motion_and_fresh_direction(self):
         a=Arm()
         a.goal=HIGH[:]
@@ -736,6 +843,65 @@ class ContactSceneTest(unittest.TestCase):
             show.notice_pose(.04,a.goal[0])
         self.assertLess(show.pitch_lead,4.)
         self.assertGreaterEqual(show.pitch_lead,4.-44.*.02)
+
+    def test_pitch_turn_coasts_through_zero_only_with_fresh_matching_evidence(self):
+        for sign in (-1.,1.):
+            for case in ('turn','waiting','stale','cue','near','opposed','slow','rest','braking'):
+                with self.subTest(sign=sign,case=case):
+                    a=Arm()
+                    a.goal=HIGH[:]
+                    a.update()
+                    c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+                    show=FromLook(c,0.,'greet',60)
+                    c.phase='notice'
+                    if case!='cue':
+                        show.cue_path=None
+                    show.waiting_person=case=='waiting'
+                    show.pitch_rate_peak=5. if case=='slow' else 32.
+                    show.face_solution={'pitch_ticks':a.pos[3]+10*sign}
+                    show.filtered_pitch=a.pos[3]+(2 if case=='near' else 10)*sign
+                    show.face_speed=0.
+                    show.face_acceleration=(-12. if case=='braking' else 12.)*sign
+                    show.pitch_lead=-4.*sign
+                    show.pitch_lead_rate=0. if case=='rest' else 72.*sign
+                    show.update_pitch_lead(.02,.21 if case=='stale' else .04,
+                                           (-3. if case=='opposed' else 3.)*sign)
+                    if case=='turn':
+                        self.assertGreater(sign*show.pitch_lead_rate,0.)
+                        self.assertTrue(-4.<sign*show.pitch_lead<=-2.)
+                    else:
+                        self.assertEqual((show.pitch_lead,show.pitch_lead_rate),(-4.*sign,0.))
+
+    def test_short_return_retains_running_bias_only_until_shaft_moves(self):
+        for sign in (-1.,1.):
+            for case in ('stuck','moving','near','stale','opposite','cue','loaded'):
+                with self.subTest(sign=sign,case=case):
+                    a=Arm()
+                    a.goal=HIGH[:]
+                    a.update()
+                    c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+                    show=FromLook(c,0.,'greet',60)
+                    c.phase='notice'
+                    if case!='cue':
+                        show.cue_path=None
+                    a.feedback[3][0]=a.pos[3]+sign*(8 if case=='loaded' else 1)
+                    show.filtered_pitch=a.pos[3]+sign*(2 if case=='near' else 6)
+                    show.face_solution={'pitch_ticks':show.filtered_pitch}
+                    show.subject_pitch_rate=-2.*sign
+                    show.pitch_rate_peak=12.
+                    show.face_speed=5.*sign
+                    show.face_acceleration=22.*sign
+                    show.pitch_shaft_rate=12.*sign if case=='moving' else 0.
+                    show.pitch_lead=(5.5 if case=='loaded' else 4.8)*sign
+                    before=sign*show.pitch_lead
+                    show.update_pitch_lead(.02,.18 if case=='stale' else .04,
+                                           (-5. if case=='opposite' else 5.)*sign)
+                    if case=='stuck':
+                        self.assertTrue(4.8<sign*show.pitch_lead<5.)
+                    else:
+                        self.assertLessEqual(sign*show.pitch_lead,before)
+                    if case=='moving':
+                        self.assertGreaterEqual(sign*show.pitch_lead,4.75)
 
     def test_short_and_long_pitch_reversals_take_up_friction_at_the_same_rate(self):
         offsets=[]

@@ -296,6 +296,8 @@ class FromLook(Show):
         self.start_cue('stretch',t)
         self.scan_damping=TravelPan()
         self.last_clean_pitch=self.last_extended_pitch=-math.inf
+        self.wake_hold=None
+        self.wake_repeat=False
         self.scan_review_period=.020
         self.phase('waking',t)
         self.c.wake_at=t
@@ -400,6 +402,17 @@ class FromLook(Show):
         if gentle:
             anticipated=self.subject_pitch_rate+.42*max(-9.,min(9.,self.subject_pitch_accel))
         aligned=abs(predicted)>2. and (turning or predicted*self.face_speed>0. or predicted*demand>0.)
+        # A turn can already be unloading the old flank when the predicted
+        # rate enters the two-count/s deadband. Keep the damped transition
+        # moving only while the measured bearing and planner agree with it.
+        if (not aligned and self.cue_path is None and self.pitch_rate_peak>=9.
+                and self.face_solution is not None and 0<=age<=.16
+                and abs(self.face_speed)<6. and abs(self.pitch_lead_rate)>20.):
+            direction=math.copysign(1.,self.pitch_lead_rate)
+            if (direction*(self.filtered_pitch-self.a.pos[3])>4.
+                    and direction*demand>0. and direction*self.face_acceleration>0.):
+                predicted=self.pitch_lead_rate
+                aligned=True
         if not self.waiting_person and age<=.22 and (gentle or aligned):
             sign=math.copysign(1.,anticipated if gentle else predicted)
             # A tiny sustained face motion needs less running bias. Keep
@@ -415,6 +428,18 @@ class FromLook(Show):
                 weight=max(0.,min(1.,(ahead-2.)/4.))
                 deficit=sign*(self.face_speed-self.pitch_shaft_rate)
                 end+=sign*weight*max(-2.,min(4.,.16*deficit))
+            # On the last short return the speed envelope can decay before
+            # the shaft breaks away. Retain up to the normal seven counts
+            # while the measured bearing is still ahead of a stationary shaft.
+            closing=(self.cue_path is None and self.face_solution is not None
+                     and 0<=age<=.16 and 9.<=self.pitch_rate_peak<19.
+                     and abs(self.subject_pitch_rate)<9. and sign*demand>0.
+                     and 0.<sign*self.face_speed<14. and sign*self.pitch_lead>0.
+                     and sign*self.face_acceleration>=0.)
+            if (closing and abs(self.pitch_shaft_rate)<5.
+                    and 4.<sign*(self.filtered_pitch-self.a.pos[3])<=12.
+                    and 0<=sign*(self.a.feedback[3][0]-self.a.pos[3])<8):
+                end=sign*max(sign*end,min(7.,bias+3.))
             previous_lead=self.pitch_lead
             error=self.pitch_lead-end
             pole=19.
@@ -426,8 +451,8 @@ class FromLook(Show):
             # Do not let that withdrawal reverse an advancing face trajectory.
             # Leave braking, intentional reversals and expressive poses alone.
             if (not gentle and self.cue_path is None and not turning
-                    and sign*self.face_speed>=8. and sign*self.face_acceleration>=0.
-                    and sign*self.subject_pitch_rate>0. and sign*demand>0.
+                    and (closing or (sign*self.face_speed>=8. and sign*self.face_acceleration>=0.
+                         and sign*self.subject_pitch_rate>0. and sign*demand>0.))
                     and sign*previous_lead>0. and sign*self.pitch_lead>0.):
                 release_rate=-.5*abs(self.face_speed)
                 if sign*(self.pitch_lead-previous_lead)<release_rate*dt:
@@ -477,6 +502,16 @@ class FromLook(Show):
         self.pitch_lead=lead
         return True
 
+    def projected_pitch(self,age):
+        projected=self.filtered_pitch+self.subject_pitch_rate*min(.22,age+.14)
+        # The filtered velocity lags a change of direction. Extrapolating
+        # that stale slope alone drove the wrist beyond both ends of a sweep.
+        # Correct only established broad motion, before the ordinary S-curve.
+        if self.cue_path is None and self.face_solution is not None and 0<=age<=.16:
+            weight=max(0.,min(1.,(self.pitch_rate_peak-12.)/10.))
+            projected+=weight*max(-5.,min(5.,.16*self.subject_pitch_accel))
+        return projected
+
     def notice_pose(self,t,pan):
         dt=t-self.face_clock
         self.face_clock=t
@@ -495,7 +530,7 @@ class FromLook(Show):
                 # planner. Feeding every shaft breakaway back into the planner
                 # at full gain made it brake, then restart, during one sweep.
                 nominal=self.neutral[3]+self.face_offset
-                projected=self.filtered_pitch+self.subject_pitch_rate*min(.22,age+.14)
+                projected=self.projected_pitch(age)
                 trim=max(-6.,min(6.,.55*(nominal-shaft)))
                 demand=self.subject_pitch_rate+2.8*(projected-nominal)+trim
                 # A slow moving face used to fall in the same deadband as a
@@ -559,6 +594,12 @@ class FromLook(Show):
     def run(self,t,d):
         reviewing=self.confirm and self.c.phase=='notice'
         super().run(t,d)
+        if self.wake_hold is not None:
+            if self.c.phase!='waking':
+                self.wake_hold=None
+            elif not self.same_wake_hold() or min(self.a.volts)<5.1:
+                guard(not self.wake_repeat,'unstable wake verification')
+                self.wake_hold=None
         if reviewing:
             # The normal review path checked the whole bus and kept the goals
             # frozen. Update perception on these frames, never replay missed
@@ -579,6 +620,36 @@ class FromLook(Show):
                 if self.cue_path is None and t-self.face_stamp<=.20:
                     pitch=self.subject_pitch_rate+1.5*(self.filtered_pitch-self.a.pos[3])
                     self.face_speed=self.measured_resume_speed(3,t,pitch)
+
+    def same_wake_hold(self):
+        goal,pos,steps=self.wake_hold
+        a=self.a
+        return (a.goal==goal and a.steps==steps and diff(pos,a.pos)<=2
+                and all(r[0]==g and not r[1] and not r[4] and not r[5]
+                        for r,g in zip(a.feedback,goal)))
+
+    def wake_pitch_evidence(self,volts,samples,detail):
+        a=self.a
+        raw=detail.get('trigger_payload') or []
+        full=(detail.get('full_confirmation') or {}).get('payload') or []
+        short=detail.get('short_frames') or []
+        return (4.7<=volts<4.9 and detail.get('id')==4 and detail.get('volts')==volts
+                and not detail.get('first_pass') and len(raw)==len(full)==31
+                and raw[22]/10==volts and 51<=full[22]<=59
+                and all(d[0]==d[15]==1 and 0<d[23]<38 and not any(d[25:27])
+                        and word(d[2:4])==word(d[27:29])==a.goal[3]
+                        and abs(word(d[16:18])-a.pos[3])<=2 and not word(d[18:20])
+                        and word(d[20:22])&1023<100 for d in (raw,full))
+                and len(samples)==len(short)==3 and samples==detail.get('samples')
+                and all(v>=5.1 and not state and not moving and h.get('ms')==ms
+                        and h.get('payload')==[round(v*10),temp,0,0,0]
+                        for (ms,v,temp,state,moving),h in zip(samples,short))
+                and all(25<=b[0]-a0[0]<=100 for a0,b in zip(samples,samples[1:]))
+                and a.goal==self.neutral and diff(a.goal,HIGH)<=3 and diff(a.pos,LOOK)<=22
+                and a.torque==[1]*5 and not a.hold and not a.warning and not a.expected
+                and all(5.1<=v<=5.9 for i,v in enumerate(a.volts) if i!=3)
+                and all(0<t<38 for t in a.temp) and all(not r[4] for r in a.feedback)
+                and all(v<n for v,n in zip(a.current_load,(156,265,485,100,145))))
 
     def recheck(self,t,axis,volts,samples):
         isolated=not self.confirm
@@ -619,7 +690,22 @@ class FromLook(Show):
         last=self.last_wrist4_review
         extended=(complete and verified_pitch and volts>=4.7 and isolated and
                   last==self.last_clean_pitch and .5<=t-last<2. and t-self.last_extended_pitch>=5.)
-        super().recheck(t,axis,volts,samples,separate_verified_pitch=extended)
+        # At the settled end of the stretch only, two isolated readings may
+        # be separated by a fully verified stationary hold. Never credit
+        # tracking samples here. Each event still needs 12 fresh bus scans.
+        wake=(self.c.phase=='waking' and isolated and axis==4 and verified_pitch
+              and self.wake_pitch_evidence(volts,samples,detail))
+        repeat=(wake and not self.wake_repeat and self.cue_path is None
+                and self.wake_hold is not None and .5<=t-last<2. and self.same_wake_hold())
+        if self.wake_repeat and self.c.phase=='waking':
+            self.stop('recurring voltage')
+            raise RuntimeError('recurring voltage')
+        super().recheck(t,axis,volts,samples,separate_verified_pitch=extended or repeat)
+        self.wake_hold=(self.a.goal[:],self.a.pos[:],self.a.steps) if wake else None
+        if repeat:
+            detail['stationary_wake_repeat']=True
+            self.wake_repeat=True
+            self.last_extended_pitch=t
         if axis==4:
             self.last_clean_pitch=t if complete and verified_pitch and volts>=4.7 else -math.inf
         deep_pitch=detail.get('interleaved_pitch') and axis==4 and volts==4.6 and isolated
@@ -1323,6 +1409,16 @@ def perform(fd,previous,capture,cancelled,record,bench=None):
     run_scene(fd,h,previous,capture,cancelled,record,bench)
 
 
+def stop_scan(scan):
+    """Serialize only replies actually obtained in this bus scan."""
+    if not scan:
+        return None
+    at,frames=scan
+    return dict(at=at,complete=set(frames)==set(IDS) and all(len(d)==31 for d in frames.values()),
+                replies=[dict(axis=i,raw=list(d),volts=d[22]/10 if len(d)==31 else None,
+                              temp=d[23] if len(d)==31 else None) for i,d in frames.items()])
+
+
 def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
     claim=dict(seq=previous['seq'],session=previous['session'])
     def current():
@@ -1369,7 +1465,10 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                 nonlocal h
                 peak=0
                 settled=deque(maxlen=3)
-                for _ in range(6):
+                # If another joint still reports motion on the sixth read,
+                # give it up to three more held samples. The original drive,
+                # travel and all-axis stillness gates still apply below.
+                for n in range(9):
                     time.sleep(.020)
                     h=capture('tracking_gain_settle')
                     guard(h['torque_on']==[1]*5 and h['raw_goals']==goals
@@ -1382,6 +1481,8 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                         settled.append(drive)
                     else:
                         settled.clear()
+                    if n>=5 and (peak*62<=218*48 or not any(r[1] or r[5] for r in h['feedback'])):
+                        break
                 return max(settled) if len(settled)==3 else peak
             peak=held_load()
             # A fixed encoder error produces more drive when P is raised.
@@ -1430,10 +1531,14 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
             scene=WitnessSession(arm,claim,lambda c,t:FromLook(c,t,'greet',60))
             while not scene.finished:
                 t=time.monotonic()
+                previous_scan=getattr(arm,'last_sensor_scan',None)
                 try:
                     scene.tick(current,target)
                 except Exception as exc:
+                    latest=getattr(arm,'last_sensor_scan',None)
                     record('tracking_interrupted',dict(reason=str(exc),last_anomaly=getattr(arm,'last_anomaly',None),
+                            tick_scan=stop_scan(latest) if latest is not previous_scan else None,
+                            prior_scan=stop_scan(previous_scan),
                             held_goals=arm.goal[:],observed_ticks=arm.pos[:]))
                     raise
                 report_time=time.monotonic()

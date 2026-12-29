@@ -75,6 +75,7 @@ def replay(path, reference):
         q=[]
         for j,(obj,algorithm) in enumerate(zip(paths,(reference,FromLook))):
             obj.a=SimpleNamespace(pos=d['ticks'],feedback=d['feedback'])
+            obj.face_solution,obj.filtered_pitch=bearing,filtered
             obj.face_speed,obj.face_acceleration,obj.face_offset=speed,acceleration,offset
             obj.subject_pitch_rate,obj.subject_pitch_accel,obj.pitch_rate_peak=rate,accel,peak
             obj.pitch_shaft_rate=d['pitch_motion']['shaft_speed']

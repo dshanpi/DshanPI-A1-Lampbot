@@ -1,0 +1,355 @@
+{
+  "device": "RK3576 reference unit",
+  "axes": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "release": "pending field acceptance",
+  "pending": [
+    "live person",
+    "power cycle with mechanical support",
+    "terminal voltage under load",
+    "motion smoothness"
+  ],
+  "sha256_lf": {
+    "desk-demo": "9bda2f822eb5e831c46085da0cc49b323c536a4866e2a1f99950ebc21e6a10dd",
+    "desk_status4.py": "a2f367d71bd746e26ef2300e0b518563467a5eb9c4a7dd7eb997fd06c081567b",
+    "bridge4.py": "bff03a452207f07815b3fe4d2897fba3c49093b986b3cfece9bee3c0a878aa80",
+    "contact_show4.py": "e28f7c4bba625f877d97fd0aa321e5bde1dc4d09876f5ffdeabad6789c503065"
+  },
+  "trials": [
+    {
+      "log": "desk-contact-1798514154634628185.jsonl",
+      "sha256": "9198e27dfe19df2098cafdbbc4d18cbb0bbc7c3a12e2ef1e140637bc12104d07",
+      "mode": [
+        "lamp_camera"
+      ],
+      "total_s": 68.685,
+      "wake_repeated": false,
+      "all_five_torque_readbacks_on": true,
+      "outcome": "no_person",
+      "final_readback": {
+        "ticks": [
+          2078,
+          1751,
+          2044,
+          3173,
+          2594
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.1,
+          5.2,
+          5.1
+        ],
+        "temps": [
+          22,
+          25,
+          30,
+          23,
+          23
+        ],
+        "load": [
+          24,
+          64,
+          312,
+          24,
+          24
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ]
+      },
+      "min_trigger_v": 4.3
+    },
+    {
+      "log": "desk-contact-1798514228301771450.jsonl",
+      "sha256": "73c717304697d83b54ef265fdb4d43db030d7546ddeaaf43ea946980b6ab1440",
+      "mode": [
+        "generated_moving_face"
+      ],
+      "total_s": 88.637,
+      "follow_s": 60.0,
+      "wrist_turns": {
+        "count": 14,
+        "unresolved": 0,
+        "median_ms": 262,
+        "max_ms": 303
+      },
+      "reversal_pauses": {
+        "base": {
+          "turns": 13,
+          "unresolved": 0,
+          "pauses_100ms": 0,
+          "longest_ms": 79.7,
+          "unresolved_windows": [],
+          "response_max_ms": 122
+        },
+        "wrist": {
+          "turns": 14,
+          "unresolved": 0,
+          "pauses_100ms": 14,
+          "longest_ms": 242.0,
+          "unresolved_windows": [],
+          "response_max_ms": 303
+        }
+      },
+      "face_sweep_accuracy": {
+        "base": {
+          "frames": 434,
+          "rms_ticks": 7.18,
+          "target_span": 250,
+          "encoder_span": 279,
+          "beyond_low": 17,
+          "beyond_high": 12
+        },
+        "wrist": {
+          "frames": 434,
+          "rms_ticks": 6.53,
+          "target_span": 140,
+          "encoder_span": 152,
+          "beyond_low": 6,
+          "beyond_high": 6
+        }
+      },
+      "tracking_ripple": {
+        "base": {
+          "rms_error": 34.3,
+          "overspeed_p90": 41.7
+        },
+        "wrist": {
+          "rms_error": 24.1,
+          "overspeed_p90": 19.9
+        },
+        "review_gaps": {
+          "count": 7,
+          "max_ms": 88,
+          "total_s": 0.59,
+          "incomplete": false
+        }
+      },
+      "wake_repeated": false,
+      "all_five_torque_readbacks_on": true,
+      "outcome": "followed",
+      "final_readback": {
+        "ticks": [
+          2077,
+          1753,
+          2042,
+          3173,
+          2590
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.1,
+          5.2,
+          5.2
+        ],
+        "temps": [
+          22,
+          26,
+          30,
+          23,
+          23
+        ],
+        "load": [
+          32,
+          80,
+          296,
+          24,
+          24
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ]
+      },
+      "min_trigger_v": 4.2,
+      "inclusive_pauses": {
+        "base": {
+          "count": 13,
+          "max_ms": 140,
+          "total_s": 1.39,
+          "with_review": 0
+        },
+        "wrist": {
+          "count": 24,
+          "max_ms": 220,
+          "total_s": 3.87,
+          "with_review": 2
+        }
+      },
+      "last_reversal": {
+        "t": 54.71,
+        "response_ms": 242,
+        "resolved": true,
+        "flat_ms": 202,
+        "review": false,
+        "cue": null
+      }
+    },
+    {
+      "log": "desk-contact-1798514322945493435.jsonl",
+      "sha256": "848a593e9ecebc610e3318a36d466736121c269a452e35ed5367f93e6954c584",
+      "mode": [
+        "generated_moving_face"
+      ],
+      "total_s": 91.022,
+      "follow_s": 60.01,
+      "wrist_turns": {
+        "count": 14,
+        "unresolved": 0,
+        "median_ms": 242,
+        "max_ms": 281
+      },
+      "reversal_pauses": {
+        "base": {
+          "turns": 13,
+          "unresolved": 0,
+          "pauses_100ms": 1,
+          "longest_ms": 123.5,
+          "unresolved_windows": [],
+          "response_max_ms": 160
+        },
+        "wrist": {
+          "turns": 14,
+          "unresolved": 0,
+          "pauses_100ms": 14,
+          "longest_ms": 240.9,
+          "unresolved_windows": [],
+          "response_max_ms": 281
+        }
+      },
+      "face_sweep_accuracy": {
+        "base": {
+          "frames": 436,
+          "rms_ticks": 8.14,
+          "target_span": 250,
+          "encoder_span": 279,
+          "beyond_low": 15,
+          "beyond_high": 14
+        },
+        "wrist": {
+          "frames": 436,
+          "rms_ticks": 6.33,
+          "target_span": 140,
+          "encoder_span": 154,
+          "beyond_low": 7,
+          "beyond_high": 7
+        }
+      },
+      "tracking_ripple": {
+        "base": {
+          "rms_error": 36.0,
+          "overspeed_p90": 42.2
+        },
+        "wrist": {
+          "rms_error": 22.9,
+          "overspeed_p90": 19.9
+        },
+        "review_gaps": {
+          "count": 5,
+          "max_ms": 90,
+          "total_s": 0.43,
+          "incomplete": false
+        }
+      },
+      "wake_repeated": false,
+      "all_five_torque_readbacks_on": true,
+      "outcome": "followed",
+      "final_readback": {
+        "ticks": [
+          2077,
+          1752,
+          2048,
+          3171,
+          2586
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.1,
+          5.2,
+          5.2
+        ],
+        "temps": [
+          22,
+          26,
+          29,
+          23,
+          23
+        ],
+        "load": [
+          32,
+          72,
+          344,
+          0,
+          56
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ]
+      },
+      "min_trigger_v": 4.3,
+      "inclusive_pauses": {
+        "base": {
+          "count": 16,
+          "max_ms": 140,
+          "total_s": 1.85,
+          "with_review": 1
+        },
+        "wrist": {
+          "count": 20,
+          "max_ms": 223,
+          "total_s": 3.16,
+          "with_review": 2
+        }
+      },
+      "last_reversal": {
+        "t": 54.67,
+        "response_ms": 240,
+        "resolved": true,
+        "flat_ms": 220,
+        "review": false,
+        "cue": null
+      }
+    }
+  ]
+}
