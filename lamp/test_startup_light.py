@@ -25,6 +25,39 @@ class CustomerLightTest(unittest.TestCase):
         self.assertEqual(self.start().scene, '')
         self.assertEqual(self.start('second').scene, 'meet')
 
+    def test_power_cut_during_show_recovers_customer_lighting(self):
+        self.opts.update(mode='auto', intent='show4', show4_token=43, preflight=96.,
+                         show4_style='greet', color='night', brightness=8)
+        original = self.opts.copy()
+        (self.root / '.startup-light-boot').write_text('previous')
+        welcome = self.start()
+        observer = dict(active=True, controller='cold-observer4', phase='pause')
+        self.assertEqual(welcome.apply(self.opts, 17, observer, 0.)['intent'], 'meet')
+        for instance in (welcome, self.start()):
+            desk = instance.apply(self.opts, 17, observer, 60.)
+            self.assertEqual((desk['mode'], desk['intent'], desk['track'], desk['preflight']),
+                             ('on', 'normal', False, 0))
+            self.assertEqual((desk['color'], desk['brightness']), ('night', 8))
+        self.assertEqual(self.opts, original)
+
+    def test_live_controller_and_new_request_supersede_stale_show(self):
+        self.opts.update(mode='auto', intent='show4', show4_token=43)
+        for age in (0., 61.):
+            for phase in ('search', 'fault_hold'):
+                welcome = self.start(f'boot-{age}-{phase}')
+                welcome.apply(self.opts, 17, {}, age)
+                owner = dict(active=True, controller='V4', phase=phase)
+                self.assertIs(welcome.apply(self.opts, 17, owner, age), self.opts)
+                self.assertIs(welcome.apply(self.opts, 17, {}, age+1), self.opts)
+        welcome = self.start('next')
+        changed = dict(self.opts, show4_token=44)
+        self.assertIs(welcome.apply(changed, 18, {}, 0.), changed)
+        self.assertIs(welcome.apply(changed, 18, {}, 1.), changed)
+
+    def test_disabled_customer_mode_preserves_show_request(self):
+        self.opts.update(mode='auto', intent='show4')
+        self.assertIs(self.start(scene='off').apply(self.opts, 17, {}, 0.), self.opts)
+
     def test_dark_first_frame_reaches_the_selected_light(self):
         welcome = self.start()
         frame = bytes((18,25,9))*35

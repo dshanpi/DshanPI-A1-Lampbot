@@ -42,11 +42,16 @@ def save(p,obj):
     t=p.with_suffix('.'+str(os.getpid())+'.tmp')
     t.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
     t.replace(p)
-def config():
-    c={**DEFAULT,**json.loads(CFG.read_text())}
+def config_snapshot():
+    with CFG.open(encoding='utf-8') as stream:
+        c={**DEFAULT,**json.load(stream)}
+        stat=os.fstat(stream.fileno())
     if c['mode'] not in ['auto','on','off'] or c['color'] not in COLORS or not 1<=c['brightness']<=35:raise ValueError('invalid settings')
     if not 0<c['dim_after']<c['off_after']<=3600:raise ValueError('timeout')
-    return c
+    return c,(stat.st_ino,stat.st_mtime_ns)
+
+def config():
+    return config_snapshot()[0]
 def light(fd,c,l):
     r,g,b=COLORS[c]
     buf=bytes(round(x*l/100) for x in [g,r,b])*35
@@ -324,7 +329,7 @@ def main():
     start=time.monotonic()
     next_try=0
     tap_retry=0
-    boot=config()
+    boot,boot_revision=config_snapshot()
     hello=StationaryHello(boot)
     fade=Fade()
     current_pixels=None
@@ -334,12 +339,12 @@ def main():
     previous_mood=None
     startup_scene=os.environ.get('LAMP_STARTUP_SCENE','')
     welcome=StartupLight(startup_scene,ROOT,Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
-                         boot,CFG.stat().st_mtime_ns,start,time.time())
+                         boot,boot_revision,start,time.time())
     opening=not startup_scene and (boot['mode']=='on' or (
         boot['mode']=='auto' and not scene_status() and boot.get('intent') in ('smart','read')))
     try:
         while not stop.is_set():
-            c=config()
+            c,revision=config_snapshot()
             # Never replay a timed interaction or reopen its camera on service restart.
             if c.get('intent') in moods.DUR and c.get('mood_start')==boot_mood:
                 c=dict(c,intent='normal')
@@ -351,8 +356,7 @@ def main():
             kind=''
             rot=0
             act=scene_status()
-            if welcome.scene:
-                c=welcome.apply(c,CFG.stat().st_mtime_ns,act,t)
+            c=welcome.apply(c,revision,act,t)
             # Use monotonic elapsed time for the ephemeral scene's wall-clock API.
             wall=welcome.wall+(t-welcome.start) if welcome.scene else time.time()
             need_camera,_=light_policy(c,act,wall)
