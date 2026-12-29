@@ -13,17 +13,35 @@ def desk_pose(h):
 def latest(path):
     result={'log':path.name,'result':'unverified'}
     previous=None
+    joint=None
     with path.open(encoding='utf8') as stream:
         for line in stream:
             row=json.loads(line)
             stage,d=row['stage'],row['data']
             result['last_stage']=stage
+            if stage=='return_resume':
+                result['return_only']=True
             if d.get('tracking_input'):
                 result['input']=d['tracking_input']
             if stage=='desk_verified':
                 result['outcome']=d.get('show_outcome')
+            if stage=='coordinated':
+                joint=d
+            if stage=='tracking_interrupted' and 'voltage' in (d.get('reason') or ''):
+                event=d.get('last_anomaly') or {}
+                confirmation=(event.get('full_confirmation') or {}).get('payload') or []
+                result['voltage_review']=dict(axis=event.get('id'),trigger_v=event.get('volts'),
+                    confirmation_v=confirmation[22]/10 if len(confirmation)==31 else None,
+                    short_v=[r[1] for r in event.get('samples',[]) if len(r)==5])
             if stage in ('tracking_interrupted','stopped'):
                 result.update(result='stopped',reason=d.get('reason'))
+                if joint and d.get('reason') in ('elbow failed to break away',
+                        'elbow high-drive window elapsed','current or drive limit'):
+                    # This is the last coordinated sample before any relief
+                    # write. It must never be confused with the live hold.
+                    result['last_coordinated']=dict(ticks=joint['ticks'],goals=joint['raw_goals'],
+                        volts=joint['volts'],load=joint['load'],
+                        current_raw=[r[3]&0x7fff for r in joint['feedback']])
             if result['result']!='stopped':
                 ok=(stage=='final_readback' and previous is not None and previous['stage']=='desk_verified'
                     and desk_pose(previous['data']) and desk_pose(d))
@@ -43,12 +61,17 @@ def status(root,now):
     out=dict(fresh=fresh,age_s=round(age,3),desk_held=held)
     for key in ('controller','phase','ticks','torque_on','volts','temps','load'):
         out[key]=s.get(key)
-    path=max((root/'offline/v4/records').glob('desk-contact-*.jsonl'),default=None)
-    if path:
+    if s.get('wrist_rechecks'):
+        out['observer_wrist_rechecks']=s['wrist_rechecks']
+    paths=sorted((root/'offline/v4/records').glob('desk-contact-*.jsonl'),reverse=True)
+    for index,path in enumerate(paths[:2]):
+        key='last_run' if index==0 else 'before_return'
         try:
-            out['last_run']=latest(path)
-        except (ValueError,KeyError,TypeError,OSError):
-            out['last_run']=dict(log=path.name,result='unverified')
+            out[key]=latest(path)
+        except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError):
+            out[key]=dict(log=path.name,result='unverified')
+        if not out[key].get('return_only'):
+            break
     return out
 
 

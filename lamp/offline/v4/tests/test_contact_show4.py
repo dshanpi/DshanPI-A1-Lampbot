@@ -67,6 +67,42 @@ class ContactSceneTest(unittest.TestCase):
             (folder/'desk-contact-2.jsonl').write_text('{"stage":"final_readback"}\n')
             self.assertFalse(recent_return_relief(h))
 
+    def test_late_elbow_may_settle_only_toward_the_existing_relief_goal(self):
+        from contact_show4 import settled_elbow
+        q=[2105,1696,2097,3075,2592]
+        h=dict(raw_goals=q,ticks=[2104,1703,2111,3077,2593],load=[0,64,120,24,0],
+               locked=[1]*5,torque_on=[1]*5,volts=[5.2]*5,feedback=[[g,0,0,0,0,0] for g in q])
+        held=dict(h,ticks=[2106,1700,2130,3078,2594],load=[0,40,404,32,24])
+        review=dict(held,raw_goals=[2105,1696,2078,3075,2592])
+        args=(review,held,held,'elbow failed to break away')
+        self.assertTrue(settled_elbow(h,*args))
+        for change in (dict(raw_goals=review['raw_goals']),dict(volts=[4.8]*5),dict(locked=[0]*5),
+                       dict(ticks=[2104,1703,2095,3077,2593]),dict(ticks=[2104,1703,2111,3087,2593]),
+                       dict(load=[0,64,272,24,0]),dict(feedback=h['feedback'][:-1])):
+            self.assertFalse(settled_elbow(dict(h,**change),*args))
+        self.assertFalse(settled_elbow(h,review,held,held,'current or drive limit'))
+
+    def test_resumed_pickup_caps_the_next_packet_and_still_stops_on_stall(self):
+        from contact_rise4 import coordinated
+        q=[2122,1664,2102,3012,2592]
+        pos=[2121,1667,2153,3007,2594]
+        curve=Curve(q,[(READ,32)])
+        h=dict(ticks=pos,raw_goals=q,torque_on=[1]*5,actual_caps=[1000]*5,
+               feedback=[[g,0,0,0,0,0] for g in q],load=[0]*5)
+        def capture(stage):
+            return h
+        def write(fd,changes,speeds):
+            self.assertEqual(changes,{3:2101})
+            h['raw_goals']=[2122,1664,2101,3012,2592]
+        with patch('contact_rise4.time.monotonic',side_effect=[i*.01 for i in range(128)]), \
+             patch('contact_rise4.time.sleep'), \
+             patch('contact_rise4.rolling_packet',return_value=({3:2099},{3:32})), \
+             patch('contact_rise4.sync_positions',side_effect=write) as send:
+            with self.assertRaisesRegex(RuntimeError,'elbow failed to break away'):
+                coordinated(None,h,capture,lambda:None,None,curve,full=True,pickup=True,
+                            pickup_gap=52,rolling=True)
+            self.assertEqual(send.call_count,1)
+
     def test_late_elbow_sample_only_accepts_nearby_downhill_feedback(self):
         from contact_rise4 import latest_descending_elbow
         for raw,expected in ((None,2920),(2916,2916),(2915,2920),(2921,2920)):

@@ -36,6 +36,40 @@ class DeskStatus(unittest.TestCase):
         self.add('stopped',reason='voltage repeated')
         self.assertEqual(status(self.root,5.1)['last_run']['result'],'stopped')
 
+    def test_distinguish_low_confirmation_from_a_recovered_read(self):
+        for mv in (47,52):
+            record=dict(id=4,volts=4.7,full_confirmation=dict(payload=[0]*22+[mv]+[0]*8),
+                        samples=[] if mv==47 else [[26,5.2,23,0,0]])
+            self.add('tracking_interrupted',reason='voltage repeated',last_anomaly=record)
+            self.add('stopped',reason='voltage repeated')
+            run=status(self.root,5.1)['last_run']
+            self.assertEqual(run['result'],'stopped')
+            self.assertEqual(run['voltage_review'],dict(axis=4,trigger_v=4.7,confirmation_v=mv/10,
+                                                       short_v=[] if mv==47 else [5.2]))
+
+    def test_pre_relief_current_is_distinct_from_live_hold(self):
+        self.add('coordinated',volts=[5.1]*5,load=[24,40,476,0,24],
+                 feedback=[[0,0,0,0x806b,0,0]]*5)
+        self.add('relieved_hold',load=[24,40,352,0,24])
+        self.add('final_readback')
+        self.add('stopped',reason='current or drive limit')
+        run=status(self.root,5.1)['last_run']
+        self.assertEqual(run['last_coordinated']['current_raw'][2],107)
+        self.assertEqual(run['last_coordinated']['load'][2],476)
+        self.assertEqual(run['result'],'stopped')
+        self.assertNotIn('voltage_review',run)
+
+    def test_recovery_does_not_hide_the_previous_stop(self):
+        self.add('stopped',reason='elbow failed to break away')
+        self.log=self.log.with_name('desk-contact-124.jsonl')
+        self.add('return_resume')
+        self.add('desk_verified')
+        self.add('final_readback')
+        s=status(self.root,5.1)
+        self.assertTrue(s['last_run']['return_only'])
+        self.assertEqual(s['last_run']['result'],'desk_verified')
+        self.assertEqual(s['before_return']['result'],'stopped')
+
     def test_malformed_or_unpowered_never_passes(self):
         self.add('desk_verified')
         self.add('final_readback',torque_on=[1,1,0,1,1])

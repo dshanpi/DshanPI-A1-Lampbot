@@ -344,7 +344,7 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
                 offset*=1.-blend
             changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset,
                                           fold_rise=loaded_clock,desk_stroke=desk_stroke)
-            if (loaded_clock or desk_stroke) and 3 in changes and changes[3]<q[2]:
+            if (loaded_clock or desk_stroke or pickup) and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
                 # encoder. Shoulder and wrist can still reach the next support.
                 shaft=p[2]

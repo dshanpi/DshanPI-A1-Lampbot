@@ -1210,6 +1210,23 @@ def relieved_return(h):
             1<=q[2]-ref[2]<=28 and abs(h['ticks'][2]-q[2]-33)<=2)
 
 
+def settled_elbow(h,review,held,final,reason):
+    """Only the elbow may have moved farther toward the unchanged relief goal."""
+    q=held['raw_goals']
+    return (reason=='elbow failed to break away' and return_support(HIGH)[3]<q[3]<READ[3] and
+            review['ticks'][2]-review['raw_goals'][2]==52 and
+            final['raw_goals']==h['raw_goals']==q and
+            final['ticks'][2]==held['ticks'][2]==q[2]+33 and
+            0<h['ticks'][2]-q[2]<=18 and
+            all(abs(h['ticks'][k]-held['ticks'][k])<=6 and abs(h['ticks'][k]-q[k])<=8
+                for k in (0,1,3,4)) and
+            all(s['torque_on']==s['locked']==[1]*5 and not any(r[4] for r in s['feedback'])
+                for s in (review,held,final,h)) and
+            h['load'][2]<160<final['load'][2] and (h['feedback'][2][3]&0x7fff)<24 and
+            min(h['volts'])>=5. and len(h['feedback'])==5 and
+            all(r[0]==g and not r[1] and not r[5] for r,g in zip(h['feedback'],q)))
+
+
 def recent_return_relief(h):
     import json
     from lamp_arm import BASE
@@ -1234,7 +1251,9 @@ def recent_return_relief(h):
         expected=before[:]
         expected[2]=review['ticks'][2]-33
         return (on_supported_return(before) and 0<expected[2]-before[2]<=28 and
-                h['raw_goals']==held['raw_goals']==expected and diff(h['ticks'],held['ticks'])<=6)
+                h['raw_goals']==held['raw_goals']==expected and
+                (diff(h['ticks'],held['ticks'])<=6 or
+                 settled_elbow(h,review,held,rows[-2]['data'],rows[-1]['data'].get('reason'))))
     return False
 
 
@@ -1343,7 +1362,7 @@ def return_with_support(fd,h,capture,cancelled,record):
             interpolation=nullcontext()
         with interpolation:
             coordinated(fd,h,capture,cancelled,record,curve,full=True,pickup=True,
-                        pickup_gap=59,rolling=True,desk_stroke=from_look)
+                        pickup_gap=59 if from_look else 52,rolling=True,desk_stroke=from_look)
     except RuntimeError as exc:
         if str(exc) in ('elbow high-drive window elapsed','elbow failed to break away',
                         'current or drive limit','excess group tracking error'):
