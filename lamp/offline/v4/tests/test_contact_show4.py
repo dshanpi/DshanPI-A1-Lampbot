@@ -628,6 +628,28 @@ class ContactSceneTest(unittest.TestCase):
             self.assertEqual(show.confirm,expected)
             self.assertEqual(a.commands,[])
 
+    def test_second_roll_trigger_credits_only_its_own_fresh_scans(self):
+        for shift,extra,remaining,period in ((0.,False,10,.010),(-1.,False,12,.020),
+                                               (0.,True,12,.020)):
+            a=Arm()
+            a.goal=HIGH[:]
+            a.update()
+            c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+            show=FromLook(c,0.,'greet',60)
+            c.phase='notice'
+            replies=[[ms,5.2,24,0,0] for ms in (32,58,85)]
+            show.recheck(.10,5,4.2,replies)
+            scans=[dict(at=t,sampled_at=t,raw_goals=a.goal[:],volts=[5.2]*5)
+                   for t in (.24+shift,.267+shift)]
+            a.last_anomaly=dict(id=5,samples=replies,short_frames=replies,held_scans=scans,
+                                first_pass=replies if extra else None)
+            show.recheck(.20,5,4.6,replies)
+            self.assertEqual((show.confirm,show.scan_review_period),(remaining,period))
+            for n in range(remaining):
+                show.run(.29+n*period,{})
+                self.assertEqual(show.confirm,remaining-n-1)
+                self.assertFalse(a.commands)
+
     def test_deeper_pitch_dip_counts_twelve_independent_healthy_scans(self):
         for start,spacing,lowest,remaining in ((.135,.026,5.2,10),(.135,.009,5.2,12),
                                                (.135,.026,5.,12),(-.12,.026,5.2,12)):
@@ -735,6 +757,25 @@ class ContactSceneTest(unittest.TestCase):
         self.assertAlmostEqual(offsets[0],offsets[1])
         self.assertGreater(offsets[0],5.)
         self.assertLess(offsets[0],7.)
+
+    def test_centered_stationary_face_keeps_absolute_wrist_preload_until_bearing_changes(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        show.face_solution={'pitch_ticks':2668}
+        a.pos[3],a.goal[3],a.feedback[3][0]=2670,2674,2674
+        show.filtered_pitch=2668.
+        for jitter in (.2,-.3,.4):
+            show.face_offset=2668.+jitter-show.neutral[3]
+            self.assertTrue(show.settle_pitch_lead(.02,.05))
+            self.assertAlmostEqual(show.neutral[3]+show.face_offset+show.pitch_lead,2674)
+        show.filtered_pitch=2664.
+        lead=show.pitch_lead
+        show.settle_pitch_lead(.02,.05)
+        self.assertLess(show.pitch_lead,lead)
 
     def test_stopped_face_keeps_taking_up_a_measured_four_count_error(self):
         a=Arm()

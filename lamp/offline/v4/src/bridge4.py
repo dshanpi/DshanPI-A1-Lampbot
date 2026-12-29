@@ -110,7 +110,9 @@ class Session:
                   raw[26] in (0,1),'unexpected wrist target')
             wrist_error=abs(word(raw[16:18])-held[4])
             responding=bool(raw[26] or wrist_error)
-        overlap=(self.c.phase=='notice' and not self.show.confirm and
+        repeat_roll=(i==5 and self.show.confirm and self.show.review_axes=={5}
+                     and held==self.show.review_goals)
+        overlap=(self.c.phase=='notice' and (not self.show.confirm or repeat_roll) and
                  getattr(self.show,'overlap_tracking_scans',False))
         for attempt in range(2):
             readings=x['samples']

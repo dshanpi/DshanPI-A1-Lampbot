@@ -451,6 +451,16 @@ class FromLook(Show):
         error=self.filtered_pitch-shaft
         if abs(error)>12. or abs(self.a.goal[3]-ref)>3:
             return False
+        # The servo can hold a stationary face on bearing with a few counts
+        # of preload. Preserve that accepted *absolute* goal as the planner
+        # settles, instead of unwinding the preload against static friction.
+        held=self.a.goal[3]-self.neutral[3]-self.face_offset
+        if (abs(error)<=2.5 and abs(self.subject_pitch_rate)<1.
+                and abs(self.subject_pitch_accel)<3. and abs(self.face_speed)<3.
+                and abs(self.pitch_shaft_rate)<5. and abs(held)<=11.
+                and abs(self.face_offset+held)<=145.):
+            self.pitch_lead,self.pitch_lead_rate=held,0.
+            return True
         # Use measured travel. Once the interpolator has arrived it can sit
         # several counts off the requested face angle under the head's weight.
         # Build a bounded static offset and retain it when the shaft catches up.
@@ -572,6 +582,8 @@ class FromLook(Show):
 
     def recheck(self,t,axis,volts,samples):
         isolated=not self.confirm
+        repeat_roll=(not isolated and axis==5 and self.review_axes=={5}
+                     and self.review_goals==self.a.goal and self.c.phase=='notice')
         self.follow_speed_words.clear()
         self.review_velocity={0:self.follow.velocity,3:self.face_speed} if isolated else {}
         # In a pan-only scan all four carrying joints have fixed targets.
@@ -611,19 +623,24 @@ class FromLook(Show):
         if axis==4:
             self.last_clean_pitch=t if complete and verified_pitch and volts>=4.7 else -math.inf
         deep_pitch=detail.get('interleaved_pitch') and axis==4 and volts==4.6 and isolated
-        if extended or deep_pitch:
+        if extended or deep_pitch or repeat_roll:
             # Count a scan already taken within this very review only when
             # its monotonic timestamp, held targets and five supplies agree.
             times=[h.get('sampled_at') for h in scans]
-            if (len(times)==2 and None not in times and t<=times[0]<times[1]<=t+.25
+            fresh_pair=(len(times)==2 and None not in times and t<=times[0]<times[1]<=t+.25
                     and .020<=times[1]-times[0]<=.10
                     and all(h['raw_goals']==self.a.goal and min(h['volts'])>=5.1 for h in scans)
-                    and len(samples)==3 and all(v>=5.1 and not state for _,v,_,state,_ in samples)):
+                    and len(samples)==3 and all(v>=5.1 and not state for _,v,_,state,_ in samples))
+            verified_repeat=(repeat_roll and detail.get('id')==5 and detail.get('samples')==samples
+                             and len(shorts)==3 and not detail.get('first_pass') and fresh_pair)
+            if fresh_pair and (not repeat_roll or verified_repeat):
                 self.confirm-=2
             if extended:
                 self.review_velocity={}
                 self.last_extended_pitch=t
-            self.scan_review_period=.020
+            # Still require all twelve checks after the latest trigger. The
+            # first two already ran on the held bus between its short reads.
+            self.scan_review_period=.010 if verified_repeat else .020
             return
         if clean_wrist:
             # Two distinct five-axis snapshots may already have been taken in
