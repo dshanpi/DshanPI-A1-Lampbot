@@ -736,6 +736,36 @@ class ContactSceneTest(unittest.TestCase):
         self.assertGreater(offsets[0],5.)
         self.assertLess(offsets[0],7.)
 
+    def test_stopped_face_keeps_taking_up_a_measured_four_count_error(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        a.pos[3],a.goal[3],a.feedback[3][0]=2664,2670,2670
+        show.filtered_pitch=2668.
+        show.face_solution={'pitch_ticks':2668}
+        show.pitch_lead=1.53
+        for _ in range(26):
+            self.assertTrue(show.settle_pitch_lead(.02,.05))
+        self.assertGreater(show.pitch_lead,5.)
+        a.pos[3]=2668
+        for _ in range(40):
+            show.settle_pitch_lead(.02,.05)
+        self.assertLess(abs(show.pitch_lead_rate),.01)
+        self.assertLess(show.pitch_lead,11.)
+        a.pos[3]=2664
+        for _ in range(120):
+            show.settle_pitch_lead(.02,.05)
+        self.assertEqual(show.pitch_lead,11.)
+        self.assertFalse(show.settle_pitch_lead(.02,.25))
+        a.feedback[3][0]=2664
+        self.assertFalse(show.settle_pitch_lead(.02,.05))
+        a.feedback[3][0]=2670
+        show.subject_pitch_rate=-20.
+        self.assertFalse(show.settle_pitch_lead(.02,.05))
+
     def test_wrist_preload_withdrawal_does_not_reverse_advancing_target(self):
         for direction in (-1.,1.):
             for braking in (False,True):

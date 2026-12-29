@@ -270,6 +270,7 @@ class FromLook(Show):
         self.face_offset=0.
         self.pitch_lead=0.
         self.pitch_lead_rate=0.
+        self.settling_pitch=False
         self.pitch_shaft=self.a.pos[3]
         self.pitch_shaft_rate=0.
         self.face_speed=0.
@@ -439,9 +440,37 @@ class FromLook(Show):
             self.pitch_lead=bounded
             self.pitch_lead_rate=0.
 
+    def settle_pitch_lead(self,dt,age):
+        """Close a short residual angle when the bearing has come to rest."""
+        if (self.face_solution is None or self.waiting_person or self.cue_path is not None
+                or not 0<=age<=.20 or abs(self.subject_pitch_rate)>5.
+                or abs(self.subject_pitch_accel)>18. or abs(self.face_speed)>14.):
+            return False
+        shaft=self.a.pos[3]
+        ref=self.a.feedback[3][0]
+        error=self.filtered_pitch-shaft
+        if abs(error)>12. or abs(self.a.goal[3]-ref)>3:
+            return False
+        # Use measured travel. Once the interpolator has arrived it can sit
+        # several counts off the requested face angle under the head's weight.
+        # Build a bounded static offset and retain it when the shaft catches up.
+        sign=math.copysign(1.,error)
+        remaining=abs(error)-1.25-.12*max(0.,sign*self.pitch_shaft_rate)
+        rate=sign*max(0.,min(16.,3.5*remaining))
+        self.pitch_lead_rate+=(rate-self.pitch_lead_rate)*(-math.expm1(-dt/.08))
+        step=self.pitch_lead_rate*dt
+        limit=min(11.,145.-self.face_offset)
+        lower=max(-11.,-145.-self.face_offset)
+        lead=max(lower,min(limit,self.pitch_lead+step))
+        if lead!=self.pitch_lead+step:
+            self.pitch_lead_rate=0.
+        self.pitch_lead=lead
+        return True
+
     def notice_pose(self,t,pan):
         dt=t-self.face_clock
         self.face_clock=t
+        self.settling_pitch=False
         shaft=self.a.pos[3]
         if 0<dt<=.080:
             self.pitch_shaft_rate+=(shaft-self.pitch_shaft-dt*self.pitch_shaft_rate)/(.07+dt)
@@ -471,7 +500,9 @@ class FromLook(Show):
             if accepted:
                 target=self.face_offset+self.face_speed*dt
                 self.face_offset=max(-145.,min(145.,target))
-                self.update_pitch_lead(dt,age,demand)
+                self.settling_pitch=t<self.timeout and self.settle_pitch_lead(dt,age)
+                if not self.settling_pitch:
+                    self.update_pitch_lead(dt,age,demand)
                 if self.face_offset!=target:
                     self.face_speed=self.face_acceleration=0.
         else:
@@ -1391,7 +1422,8 @@ def run_scene(fd,h,previous,capture,cancelled,record,bench=None):
                                    'offset_ticks':round(scene.show.face_offset,1),'lead_ticks':round(scene.show.pitch_lead,2)}
                 row['pitch_motion']=dict(path_speed=round(scene.show.face_speed,2),
                         lead_speed=round(scene.show.pitch_lead_rate,2),
-                        shaft_speed=round(scene.show.pitch_shaft_rate,2))
+                        shaft_speed=round(scene.show.pitch_shaft_rate,2),
+                        settling=scene.show.settling_pitch)
                 if scene.motion_io.get('issued'):
                     row['issued_speed_words']=scene.motion_io['issued']
                 row['face_bearing']=scene.show.face_solution if face_fresh else None
