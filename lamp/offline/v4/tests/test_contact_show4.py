@@ -736,6 +736,67 @@ class ContactSceneTest(unittest.TestCase):
         self.assertGreater(offsets[0],5.)
         self.assertLess(offsets[0],7.)
 
+    def test_stopped_face_keeps_taking_up_a_measured_four_count_error(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        show.cue_path=None
+        a.pos[3],a.goal[3],a.feedback[3][0]=2664,2670,2670
+        show.filtered_pitch=2668.
+        show.face_solution={'pitch_ticks':2668}
+        show.pitch_lead=1.53
+        for _ in range(26):
+            self.assertTrue(show.settle_pitch_lead(.02,.05))
+        self.assertGreater(show.pitch_lead,5.)
+        a.pos[3]=2668
+        for _ in range(40):
+            show.settle_pitch_lead(.02,.05)
+        self.assertLess(abs(show.pitch_lead_rate),.01)
+        self.assertLess(show.pitch_lead,11.)
+        a.pos[3]=2664
+        for _ in range(120):
+            show.settle_pitch_lead(.02,.05)
+        self.assertEqual(show.pitch_lead,11.)
+        self.assertFalse(show.settle_pitch_lead(.02,.25))
+        a.feedback[3][0]=2664
+        self.assertFalse(show.settle_pitch_lead(.02,.05))
+        a.feedback[3][0]=2670
+        show.subject_pitch_rate=-20.
+        self.assertFalse(show.settle_pitch_lead(.02,.05))
+
+    def test_wrist_preload_withdrawal_does_not_reverse_advancing_target(self):
+        for direction in (-1.,1.):
+            for braking in (False,True):
+                arm=Arm()
+                arm.goal=HIGH[:]
+                arm.update()
+                c=SimpleNamespace(a=arm,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+                show=FromLook(c,0.,'greet',60)
+                show.cue_path=None
+                show.pitch_rate_peak=32.
+                show.face_speed=10.*direction
+                show.face_acceleration=(-8. if braking else 8.)*direction
+                show.subject_pitch_rate=12.*direction
+                show.pitch_shaft_rate=32.*direction
+                arm.feedback[3][0]=arm.pos[3]+int(7*direction)
+                show.pitch_lead=7.11*direction
+                show.pitch_lead_rate=-18.52*direction
+                start=show.pitch_lead
+                show.update_pitch_lead(.02,.05,13.*direction)
+                advance=direction*(show.pitch_lead-start+.02*show.face_speed)
+                if braking:
+                    self.assertLess(advance,0.)
+                else:
+                    self.assertGreaterEqual(advance,.0999)
+                    self.assertGreaterEqual(direction*show.pitch_lead_rate,-5.)
+                    # In the measured positive turn the neutral was 2655 and
+                    # the fractional offset advanced from -62.4 to -62.2.
+                    old_goal=round(2655+direction*(-62.4)+start)
+                    new_goal=round(2655+direction*(-62.2)+show.pitch_lead)
+                    self.assertEqual(old_goal,new_goal)
+
     def test_wrist_running_bias_uses_recent_subject_motion_at_equal_planner_speed(self):
         a=Arm()
         a.goal=HIGH[:]
@@ -796,6 +857,46 @@ class ContactSceneTest(unittest.TestCase):
         show.waiting_person=True
         self.assertFalse(show.smooth_follow_words(q,{1:72,4:100}))
         self.assertFalse(show.follow_speed_words)
+
+    def test_breakaway_boost_requires_remaining_shaft_travel(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.cue_path=None
+        show.last=1.02
+        for direction in (-1,1):
+            q=a.goal[:]
+            for k in (0,3):
+                q[k]+=direction
+            show.follow_speed_words={i:(1.,a.goal[i-1],direction,32,.98) for i in (1,4)}
+            for ahead in (0,1,-1):
+                for k in (0,3):
+                    a.pos[k]=q[k]+direction*ahead
+                    a.feedback[k][0]=a.pos[k]
+                words=show.smooth_follow_words(q,{1:78,4:90})
+                expected=(78,90) if ahead<0 else (37,39)
+                self.assertEqual((words[1][3],words[4][3]),expected,(direction,ahead))
+
+    def test_late_one_tick_packet_does_not_bank_unused_acceleration(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.cue_path=None
+        show.last=1.10
+        q=a.goal[:]
+        q[0]-=1
+        a.pos[0]=q[0]-1
+        a.feedback[0][0]=a.goal[0]
+        show.follow_speed_words={1:(1.,a.goal[0],-1,36,.50)}
+        self.assertEqual(show.smooth_follow_words(q,{1:61})[1][3],41)
+        a.pos[0]=q[0]+1
+        self.assertEqual(show.smooth_follow_words(q,{1:61})[1][3],61)
 
     def test_word_drop_eases_only_for_a_lagging_shaft_and_obeys_caller_cap(self):
         a=Arm()
