@@ -586,16 +586,17 @@ def face_sweep_accuracy(path):
     return result
 
 
-def wrist_turns(path):
-    """Time from a three-count command reversal to three counts of shaft travel."""
+def turn_windows(rows,k,*,hold_through_review):
+    """Indices from a three-count reversal until three counts of shaft travel."""
     direction=0
-    origin=extreme=pending=None
-    delays=[]
-    missed=0
-    for row in iter_follow_rows(path):
-        t=row['at']
-        q=row['data']['goals'][3]
-        pos=row['data']['ticks'][3]
+    origin=extreme=None
+    pending=None
+    windows=[]
+    for j,row in enumerate(rows):
+        if hold_through_review and row['stage']=='recheck':
+            continue
+        q=row['data']['goals'][k]
+        p=row['data']['ticks'][k]
         if origin is None:
             origin=extreme=q
         if not direction:
@@ -603,19 +604,68 @@ def wrist_turns(path):
                 direction=1 if q>origin else -1
                 extreme=q
             continue
-        if pending is not None:
-            stamp,start=pending
-            if direction*(pos-start)>=3:
-                delays.append(round(1000*(t-stamp)))
-                pending=None
+        if pending is not None and direction*(p-rows[pending]['data']['ticks'][k])>=3:
+            windows.append((pending,j,True))
+            pending=None
         if direction*(q-extreme)>0:
             extreme=q
         elif direction*(extreme-q)>=3:
-            missed+=pending is not None
-            pending=(t,pos) if abs(extreme-origin)>=12 else None
+            if pending is not None:
+                windows.append((pending,j,False))
+            pending=j if abs(extreme-origin)>=12 else None
             direction=-direction
             origin,extreme=extreme,q
-    return dict(count=len(delays),unresolved=missed+int(pending is not None),
+    if pending is not None:
+        windows.append((pending,len(rows)-1,False))
+    return windows
+
+
+def reversal_pauses(path):
+    """Encoder plateaus and review holds from a command reversal to shaft response."""
+    rows=list(iter_follow_rows(path))
+    def measure_axis(k):
+        windows=turn_windows(rows,k,hold_through_review=True)
+        pauses=[]
+        responses=[]
+        incomplete=[]
+        for begin,end,resolved in windows:
+            observed=[]
+            start=None
+            for j in range(begin+1,end+1):
+                left,right=rows[j-1],rows[j]
+                dt=right['at']-left['at']
+                review=left['stage']=='recheck' or right['stage']=='recheck'
+                flat=0<dt<.055 and right['data']['ticks'][k]==left['data']['ticks'][k]
+                if review or flat:
+                    if start is None:
+                        start=left['at']
+                elif start is not None:
+                    observed.append(left['at']-start)
+                    start=None
+            if start is not None:
+                observed.append(rows[end]['at']-start)
+            duration=rows[end]['at']-rows[begin]['at']
+            if resolved:
+                responses.append(duration)
+                pauses.extend(observed)
+            else:
+                incomplete.append(dict(start_s=round(rows[begin]['at']-rows[0]['at'],2),
+                        window_ms=round(1000*duration),pauses_100ms=sum(t>=.100 for t in observed),
+                        longest_ms=round(1000*max(observed,default=0.))))
+        return dict(turns=len(windows),unresolved=len(windows)-len(responses),
+                    pauses_100ms=sum(t>=.100 for t in pauses),
+                    longest_ms=round(1000*max(pauses,default=0.),1),
+                    unresolved_windows=incomplete,
+                    response_max_ms=round(1000*max(responses)) if responses else None)
+    return {name:measure_axis(k) for name,k in (('base',0),('wrist',3))}
+
+
+def wrist_turns(path):
+    """Time from a three-count command reversal to three counts of shaft travel."""
+    rows=list(iter_follow_rows(path))
+    windows=turn_windows(rows,3,hold_through_review=False)
+    delays=[round(1000*(rows[end]['at']-rows[start]['at'])) for start,end,done in windows if done]
+    return dict(count=len(delays),unresolved=len(windows)-len(delays),
                 median_ms=round(median(delays)) if delays else None,max_ms=max(delays,default=None))
 
 
@@ -636,6 +686,7 @@ if __name__ == '__main__':
             print('ripple',json.dumps(tracking_ripple(log)))
             print('inclusive',json.dumps(inclusive_pauses(log)))
             print('wrist_turns',json.dumps(wrist_turns(log)))
+            print('reversal_pauses',json.dumps(reversal_pauses(log)))
             print('loaded_plateaus',json.dumps(loaded_plateaus(log)))
             print('short_wrist_ticks_ms',json.dumps(short_wrist_turns(log)))
             small=small_target_response(log)

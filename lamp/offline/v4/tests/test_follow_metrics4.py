@@ -3,10 +3,26 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from follow_metrics4 import moving_face_pauses, speed_word_steps, face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
+from follow_metrics4 import moving_face_pauses, speed_word_steps, face_sweep_accuracy, short_sweep_tracking_error, short_sweep_planner, loaded_plateaus, inclusive_pauses, reversal_pauses, short_wrist_turns, small_target_response, tracking_ripple, wrist_turns
 
 
 class TrackingRippleTest(unittest.TestCase):
+    def test_reversal_pause_merges_review_but_excludes_unobserved_gap(self):
+        with TemporaryDirectory() as directory:
+            path=Path(directory)/'turn.jsonl'
+            for stage in ('recheck','notice'):
+                trace=[(0.,'notice',0,0),(.02,'notice',14,14),(.04,'notice',11,14),
+                       (.06,'notice',10,14),(.19,stage,10,13),(.23,'notice',10,12),
+                       (.25,'notice',9,11)]
+                rows=[dict(at=t,stage=s,data=dict(goals=[q]*5,ticks=[p,0,0,0,0]))
+                      for t,s,q,p in trace]
+                path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+                result=reversal_pauses(path)
+                self.assertEqual(result['base']['response_max_ms'],210)
+                self.assertEqual(result['base']['pauses_100ms'],int(stage=='recheck'))
+                self.assertEqual(result['base']['longest_ms'],190 if stage=='recheck' else 20)
+                self.assertEqual(result['wrist']['unresolved'],1)
+
     def measure(self, stages, scorer=tracking_ripple):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'trace.jsonl'
