@@ -486,6 +486,11 @@ class Arm:
                 self.feedback[k]=[word(d[27:29]),word(d[18:20]),word(d[20:22]),word(d[29:31]),d[25],d[26]]
         dips=[]
         spikes=[]
+        # Only the commissioned desktop owner opts in. Reject a complete
+        # hot frame before a simultaneous voltage review can consume it.
+        desk_limit=getattr(self,'desk_temp_limit',None)
+        if desk_limit is not None:
+            guard(all(0<d[23]<desk_limit for d in frames.values()),'temperature outside demo range')
         for i,d in frames.items():
             k=i-1
             if i in self.expected:
@@ -497,7 +502,7 @@ class Arm:
             self.maxerr[k]=max(self.maxerr[k],err)
             self.pos[k]=pos
             loaded_elbow=i==3 and getattr(self,'elbow_support_reviewed',False)
-            check_hot=d[23]>=42 and not loaded_elbow
+            check_hot=d[23]>=(desk_limit or 42) and not loaded_elbow
             if loaded_elbow:
                 self.check_loaded_temperature(d,baseline[k],loadval,now)
             review_roll=i==5 and d[22]<49
@@ -508,7 +513,7 @@ class Arm:
                 self.last_anomaly=active_review(i,d,now,read)
             elif (not 47<=d[22]<=59 or check_hot or d[25]) and not getattr(self,'passive_diagnostics',False):
                 # Short reads never authorize a new goal on their own.
-                self.last_anomaly=verify_sensor(self.fd,i,d,now)
+                self.last_anomaly=verify_sensor(self.fd,i,d,now,temp_limit=desk_limit or 47)
                 print('sensor',self.last_anomaly,flush=True)
             if not 47<=d[22]<=59:
                 print('supply trip',time.time(),i,self.volts,self.current_load,self.pos,self.temp,flush=True)
@@ -528,7 +533,7 @@ class Arm:
                         self.last_anomaly['first_pass']=readings
                         self.last_anomaly['samples']=extra['samples']
                         print('additional confirmation',self.last_anomaly,flush=True)
-                    guard(all(floor<=v<=5.9 and 0<temp<38 for _,v,temp,_,_ in self.last_anomaly['samples']),
+                    guard(all(floor<=v<=5.9 and 0<temp<(desk_limit or 38) for _,v,temp,_,_ in self.last_anomaly['samples']),
                           ('复测电压仍异常',i,d[22]))
                 dips.append((i,d[22]))
             else:guard(47<=d[22]<=59,('电压、温度或状态异常',i,d[22],d[23],d[25]))
@@ -564,7 +569,7 @@ class Arm:
                 guard(abs(pos-self.start[i-1])<=18 and (i!=3 or pos<=3155),('非驱动关节偏移',i,pos))
             self.passive=now
         warm_limit=50 if getattr(self,'elbow_support_only',False) else 47
-        self.warning=any(t>=(warm_limit if i==3 and getattr(self,'elbow_support_reviewed',False) else 42)
+        self.warning=any(t>=(warm_limit if i==3 and getattr(self,'elbow_support_reviewed',False) else (desk_limit or 42))
                          for i,t in enumerate(self.temp,1))
         if spikes:
             guard(len(spikes)==1 and not dips and not self.hold,'同时多项异常，保持保护')

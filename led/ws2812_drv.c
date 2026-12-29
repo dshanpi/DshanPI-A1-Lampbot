@@ -10,27 +10,30 @@
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/uaccess.h>
+#include "ws2812_encode.h"
 
 #define MAX_LEDS 512
-#define RESET_BYTES 300 /* 360 us at 6.67 MHz, both before and after data */
+#define RESET_BYTES 320 /* Match the verified leading and trailing low interval. */
 static DEFINE_MUTEX(bus_lock);
 static struct spi_device *bus;
 static unsigned int latched;
 
 static int transmit(struct spi_device *spi, const u8 *grb, size_t length)
 {
-    size_t i, len = RESET_BYTES * 2 + length * 8;
+    size_t i, len = RESET_BYTES * 2 + length * SYMBOL_BYTES;
     u8 *frame, *p;
-    int ret, bit;
+    struct spi_transfer transfer = { .len = len, .speed_hz = LAMP_SPI_HZ,
+                                     .bits_per_word = 8 };
+    int ret;
 
     frame = kzalloc(len, GFP_KERNEL);
     if (!frame)
         return -ENOMEM;
     p = frame + RESET_BYTES;
     for (i = 0; i < length; i++)
-        for (bit = 7; bit >= 0; bit--)
-            *p++ = grb && (grb[i] & BIT(bit)) ? 0xf8 : 0xc0;
-    ret = spi_write(spi, frame, len);
+        lamp_encode_byte(grb ? grb[i] : 0, p + SYMBOL_BYTES * i);
+    transfer.tx_buf = frame;
+    ret = spi_sync_transfer(spi, &transfer, 1);
     kfree(frame);
     return ret;
 }
@@ -77,6 +80,8 @@ static int lamp_probe(struct spi_device *spi)
 
     if (device_property_read_u32(&spi->dev, "leds,number", &n) ||
         !n || n > MAX_LEDS)
+        return -EINVAL;
+    if (spi->max_speed_hz < LAMP_SPI_HZ)
         return -EINVAL;
     spi->mode = SPI_MODE_0;
     spi->bits_per_word = 8;

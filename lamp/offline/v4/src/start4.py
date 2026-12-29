@@ -1,4 +1,4 @@
-"""Explicit, attended startup from a verified cold folded pose. No boot hook."""
+"""Guarded cold owner for attended requests and the opt-in boot adapter."""
 import json
 import os
 import secrets
@@ -225,7 +225,9 @@ def attended(get, put, style, seconds, fold, *, dispatch, clock=time,
                 return dict(style=style,seq=claim['seq'],completed=False,support_restored=True,goals=notice['goals'])
             h = get(STATE)
             if h.get('cold_origin') == claim['session']:
-                guard(0 <= clock.time()-h.get('at',0) < 20, '冷启动反馈已中断')
+                age = (clock.monotonic()-h['arm_mono'] if 'arm_mono' in h else
+                       clock.time()-h.get('at',0))
+                guard(0 <= age < 20, '冷启动反馈已中断')
             else:
                 guard(clock.monotonic()-launched < 15, '未收到冷启动控制进程回执')
             if (not resume_lift and current == claim and h.get('cold_origin') == claim['session']
@@ -352,6 +354,10 @@ def worker(job, get, put, *, dispatch, stopped, clock=time, alive=proc_start,
     scene_options=None
     prior_options=None
     scene_result={}
+    boot_revision = job.get('boot_revision')
+    if boot_revision is not None:
+        from boot4 import check_lease, owner_view
+        guard(not job.get('retired_observer') and not scene, '开机只允许全新冷启动')
     def report(error):
         notice=dict(session=token, at=clock.time(), error=str(error))
         source=(job.get('retired_observer') or {}).get('resume')
@@ -362,6 +368,8 @@ def worker(job, get, put, *, dispatch, stopped, clock=time, alive=proc_start,
         guard(not stopped() and alive(job['pid']) == job['born'] and job['born'],
               '前台请求已结束')
         guard(get(REQUEST) == expected, '冷启动已取消')
+        if boot_revision is not None:
+            check_lease(get, token, boot_revision, clock.monotonic())
         if scene_options is not None and expected==claim:
             options=get('options.json') or {}
             guard(all(options.get(k)==scene_options[k] for k in ('intent','mode','show4_token','show4_style')),
@@ -381,6 +389,8 @@ def worker(job, get, put, *, dispatch, stopped, clock=time, alive=proc_start,
                    ready4=False, tracking=False, moves=goal_changes, mode='pause', light='sensor',
                    **extra)
         if not valid:row['torque_on']=[]
+        if boot_revision is not None:
+            row['arm_mono'] = clock.monotonic()
         if scene_options is not None and phase not in ('fault_hold','support_restored'):
             row.update(show_after_rise=True,style=scene['style'],mode=h.get('mode','pause'),
                        light=h.get('light','sensor'),tracking=h.get('tracking',False))
@@ -668,6 +678,8 @@ def worker(job, get, put, *, dispatch, stopped, clock=time, alive=proc_start,
                 else:
                     a = adopt(fd, check, publish)
                     check()
+                    if boot_revision is not None:
+                        check_lease(get, token, boot_revision, clock.monotonic(), camera=True)
                     approach_started = True
                     a.approach()
                 check()
@@ -676,6 +688,8 @@ def worker(job, get, put, *, dispatch, stopped, clock=time, alive=proc_start,
                     nonlocal announced
                     if name==STATE:
                         h=dict(h,cold_origin=token)
+                        if boot_revision is not None:
+                            h['arm_mono'] = clock.monotonic()
                         if scene_result and h.get('seq',claim['seq'])==claim['seq'] and h.get('phase')=='read':
                             h.update(scene_result)
                     put(name,h)
@@ -686,7 +700,8 @@ def worker(job, get, put, *, dispatch, stopped, clock=time, alive=proc_start,
                             if scene is not None:notice.update(completed=scene['style'],**scene_result)
                             put(RECEIPT,notice)
                             announced=True
-                serve(a, get=get, save=save, clock=clock.monotonic, sleep=clock.sleep,
+                view = get if boot_revision is None else owner_view(get, token, boot_revision, clock)
+                serve(a, get=view, save=save, clock=clock.monotonic, sleep=clock.sleep,
                       abort=stopped)
             except Exception as exc:
                 if scene_options is not None:
@@ -746,7 +761,10 @@ def main():
             monitor(fd,req,outcome,get,save,stopped=lambda:done,clock=time,snapshot=sample,wrists={})
         return
     job=json.loads(sys.argv[1])
-    try:worker(job,get,store,dispatch=dispatch,stopped=lambda:done)
+    dispatch_job=dispatch
+    if 'boot_revision' in job:
+        from desk_dispatch4 import dispatch as dispatch_job
+    try:worker(job,get,store,dispatch=dispatch_job,stopped=lambda:done)
     finally:
         if job.get('retired_observer') and not done:
             os.execv(sys.executable,[sys.executable,str(Path(__file__).resolve()),'--observe'])

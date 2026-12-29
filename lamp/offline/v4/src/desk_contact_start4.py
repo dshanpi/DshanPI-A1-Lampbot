@@ -7,9 +7,11 @@ import time
 from pathlib import Path
 
 from lamp_arm import Arm, BASE, guard, load, pack, store, within
+from desk_thermal4 import DESK_TRIP_C, valid_desk_temperatures
 from powerwatch4 import IDS, identify, independent, resting, sample
 from servo import bus, sync_positions
-from start4 import REQUEST, STATE, UNIT, dispatch, off_feedback, restore_observer, retire_observer, unit_occupied
+from start4 import REQUEST, STATE, UNIT, off_feedback, restore_observer, retire_observer, unit_occupied
+from desk_dispatch4 import dispatch
 from trajectory4 import Curve
 from contact_rise4 import (clearance, raised_arc, to_look, central_arc, support_transfer,
                            supported_pickup, shoulder_led_lift, pitch_rebalance, balanced_lift, coordinated, unload_excess)
@@ -17,6 +19,7 @@ from contact_rise4 import (clearance, raised_arc, to_look, central_arc, support_
 PLANNERS = {2:clearance, 3:raised_arc, 4:to_look, 5:central_arc, 6:support_transfer,
             8:supported_pickup, 9:shoulder_led_lift, 10:pitch_rebalance, 11:balanced_lift}
 LOADED = {4,5,6,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25}
+DESK_MODES = frozenset(range(12,26))
 FLAGS = ('--launch', '--continue-lift', '--coordinated', '--raised-arc', '--to-look',
          '--central-arc', '--support-transfer', '--relieve', '--supported-pickup', '--shoulder-led', '--pitch-rebalance', '--balanced-lift', '--show-from-look', '--resume-show', '--finish-desk', '--desk-demo','--pan-smooth-check','--pitch-smooth-check','--reverse-crawl-check','--to-fold','--wake-check','--fold-rise','--follow-check','--expression-check','--face-motion-check','--short-pitch-check')
 
@@ -52,16 +55,24 @@ def run(fd, previous, record, resume):
         record(stage, h)
         low = [i for i,v in zip(IDS,h['volts']) if v < 4.9]
         if low:
+            if resume in DESK_MODES:
+                guard(valid_desk_temperatures(h.get('temps')), 'temperature outside demo range')
             guard(len(low)==1 and low[0] in (4,5), 'voltage outside wrist review')
             # During fold-rise, start the independent check on the held goal
             # right away. Keep the same three reads and spacing between reads.
             rows = independent(fd,low[0],immediate=True) if resume==21 else independent(fd,low[0])
             record('voltage_review', {'id':low[0],'samples':rows})
+            if resume in DESK_MODES:
+                guard(len(rows)==3 and all(0<t<DESK_TRIP_C for _,t,_,_ in rows),
+                      'temperature outside demo range')
             guard(all(5 <= v <= 5.9 and not alarm for v,_,alarm,_ in rows), 'persistent wrist voltage or alarm')
             h = sample(fd, capture_wrist5=True)
             record('voltage_confirmation', h)
+        if resume in DESK_MODES:
+            guard(valid_desk_temperatures(h.get('temps')), 'temperature outside demo range')
+        else:
+            guard(0 < min(h['temps']) <= max(h['temps']) < 45, 'servo status')
         guard(min(h['volts']) >= 4.9 and max(h['volts']) <= 5.9 and
-              0 < min(h['temps']) <= max(h['temps']) < 45 and
               h['locked']==[1]*5 and all(not r[4] for r in h['feedback']), 'servo status')
         guard(all((r[3] & 0x7fff) <= (89 if resume in LOADED and k==2 else 64)
                   and (r[2] & 1023) <= (480 if resume in LOADED and k==2 else 404) for k,r in enumerate(h['feedback'])),
@@ -212,6 +223,8 @@ def launch(resume):
         guard(h.get('controller')=='cold-observer4' and h.get('feedback_valid') and
               (resume or off_feedback(h))
               and 0 <= time.time()-h['at'] < 1.5 and h['session']==previous['session'], 'passive handoff')
+        if resume in DESK_MODES:
+            guard(valid_desk_temperatures(h.get('temps')), 'temperature outside demo range')
         if resume in (20,21):
             from contact_show4 import at_fold
             at_fold(h)
@@ -250,17 +263,20 @@ def launch(resume):
                 guard(time.monotonic()<deadline,'observer handoff timeout')
                 time.sleep(.05)
             script=Path(__file__).resolve()
+            # A delayed service must not begin motion after the launcher times out.
+            expires=time.monotonic()+5.
             subprocess.run(['systemd-run','--user','--collect','--quiet','--unit='+UNIT,
                             '--working-directory='+str(BASE),'--property=Restart=no',
                             '--setenv=PYTHONPATH='+str(script.parent)+os.pathsep+str(BASE),
-                            sys.executable,str(script),'--run',json.dumps(previous),str(int(resume))], check=True)
+                            sys.executable,str(script),'--run',json.dumps(previous),str(int(resume)),
+                            str(expires)], check=True,timeout=6)
         except Exception:
             if not unit_occupied():
                 restore_observer()
             raise
 
 
-def worker(previous,resume):
+def worker(previous,resume,expires):
     path=BASE/'offline/v4/records'/('desk-contact-'+str(time.time_ns())+'.jsonl')
     try:
         with path.open('x') as log:
@@ -273,6 +289,7 @@ def worker(previous,resume):
                         ready4=False,tracking=data.get('tracking',False),following=data.get('following',False),
                         five_only=True,ids=list(IDS),pid=os.getpid(),seq=previous['seq'],session=previous['session']))
             try:
+                guard(time.monotonic()<expires,'expired desk start')
                 with bus() as fd:
                     try:
                         run(fd,previous,record,resume)
@@ -286,6 +303,6 @@ def worker(previous,resume):
 
 if __name__ == '__main__':
     if sys.argv[1:2]==['--run']:
-        worker(json.loads(sys.argv[2]),int(sys.argv[3]))
+        worker(json.loads(sys.argv[2]),int(sys.argv[3]),float(sys.argv[4]))
     elif len(sys.argv)==2 and sys.argv[1] in FLAGS:
         launch(FLAGS.index(sys.argv[1]))

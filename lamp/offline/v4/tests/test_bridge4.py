@@ -169,6 +169,33 @@ class Adapter(unittest.TestCase):
             self.assertEqual(len(event['short_frames']),3)
             self.assertEqual(a.commands,[])
 
+    def test_repeat_roll_uses_only_second_triggers_waits_for_held_bus_checks(self):
+        from unittest.mock import patch
+        c,k=owner()
+        c.a.fd=None
+        t=[.100]
+        run=Session(c,k,clock=lambda:t[0])
+        c.phase='notice'
+        run.show.overlap_tracking_scans=True
+        run.show.confirm=1
+        run.show.review_axes={5}
+        run.show.review_goals=c.a.goal[:]
+        raw=bytearray(31)
+        raw[0],raw[22],raw[23]=1,46,22
+        for offset in (2,16,27):
+            raw[offset:offset+2]=c.a.goal[4].to_bytes(2,'little')
+        def capture(held,check,scans):
+            t[0]+=.006
+            scans.append(dict(sampled_at=t[0],ticks=held[:]))
+            return scans[-1]
+        with patch('bridge4.time.sleep',side_effect=lambda dt:t.__setitem__(0,t[0]+dt)), \
+             patch.object(run,'scan_held_axes',side_effect=capture):
+            event=run.wrist_review(5,raw,.098,lambda *_:bytes((52,22,0,0,0)),lambda:None)
+        self.assertEqual([s[0] for s in event['samples']],[27,52,77])
+        self.assertEqual(len(event['held_scans']),2)
+        self.assertAlmostEqual(event['held_scans'][1]['sampled_at']-event['held_scans'][0]['sampled_at'],.025)
+        self.assertFalse(c.a.commands)
+
     def test_deeper_pitch_review_retains_first_wait_and_interleaves_two_whole_bus_reads(self):
         from unittest.mock import patch
         c,k=owner()

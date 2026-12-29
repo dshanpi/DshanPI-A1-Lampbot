@@ -39,6 +39,7 @@ class Session:
                  torque_on=c.a.torque[:5],style=self.show.style,controller='V4',gesture_at=c.greet_at)
         h['stock_verified']=bool(getattr(c.a,'stock_verified',False))
         if 'held_supply_review' in self.motion_io:h['held_supply_review']=self.motion_io['held_supply_review']
+        if 'pitch_temperature' in self.motion_io:h['pitch_temperature']=self.motion_io['pitch_temperature']
         h['seconds_left']=max(0,math.ceil(self.show.timeout-t)) if c.phase=='notice' else 0
         h['waiting_person']=c.phase=='notice' and self.show.waiting_person
         h['pan_resumes']=self.show.pan_resumes
@@ -74,6 +75,7 @@ class Session:
 
     def wrist_review(self,i,raw,t,reader,check,*,trigger_scan=None):
         a=self.c.a
+        temp_limit=getattr(a,'desk_temp_limit',38)
         if raw is None:
             # Adapter fallback: the driver exposed decoded feedback only.
             k=i-1
@@ -93,7 +95,7 @@ class Session:
             guard(len(d)==31 and (d[22]/10,d[23],d[25])==(volts,temp,state),'trigger frame mismatch')
             x.update(trigger_at=scan_at,trigger_payload=list(d))
         guard(wrist_reviewable(i,volts,self.show.confirm) and
-              0<temp<38 and not state and a.torque[i-1]==1 and
+              0<temp<temp_limit and not state and a.torque[i-1]==1 and
               all(4.9<=v<=5.9 for k,v in enumerate(a.volts,1) if k!=i),'unconfirmed voltage')
         if raw is None:
             check()
@@ -101,7 +103,7 @@ class Session:
             x['full_confirmation']=dict(at=time.time(),payload=list(confirm) if confirm else None)
             check()
             guard(confirm and len(confirm)==31 and confirm[0]==1 and
-                  0<confirm[23]<38 and not confirm[25] and
+                  0<confirm[23]<temp_limit and not confirm[25] and
                   (WRIST5_LOW_ALARM_RAW+1 if i==5 else 50)<=confirm[22]<=59,'voltage repeated')
             raw=confirm
         held=a.goal[:]
@@ -141,7 +143,7 @@ class Session:
                 guard(short is not None and len(short)==5,'missing voltage readback')
                 readings.append([ms,short[0]/10,short[1],short[3],short[4]])
                 check()
-                guard(a.goal==held and 0<short[1]<38 and not short[3] and
+                guard(a.goal==held and 0<short[1]<temp_limit and not short[3] and
                       (i!=5 or short[4]==0 or (short[4]==1 and responding)) and
                       (WRIST5_LOW_ALARM_RAW+1 if i==5 else 50)<=short[0]<=59,'unsafe voltage readback')
             low=sum(v<5.0 for _,v,_,_,_ in readings)
@@ -219,6 +221,9 @@ class Session:
             self.motion_io=dict(read_begin=now,read_end=self.clock(),feedback_goals=checked_goals,
                                 confirmed=pending)
             guard(current()==self.command,'cancelled during read')
+            review=getattr(r,'review_pitch_temperature',None)
+            if review and review(self,now,prior_scan,check):
+                return
             lows=[i for i,v in enumerate(a.volts,1)
                   if v<4.9 or r.confirm and (i in (4,5) or loaded_review) and v<5.0]
             if lows:

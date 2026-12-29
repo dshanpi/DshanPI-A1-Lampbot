@@ -2,7 +2,7 @@
 # Update the lighting service on an already commissioned A1 reference image.
 set -eu
 scene=${1:-meet}
-case "$scene" in meet|sunrise|off) ;; *) echo "Usage: $0 [meet|sunrise|off]" >&2; exit 2;; esac
+case "$scene" in meet|sunrise|off|arm-first) ;; *) echo "Usage: $0 [meet|sunrise|off|arm-first]" >&2; exit 2;; esac
 src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 dest="$HOME/a1-lamp"
 unit=a1-desk.service
@@ -11,13 +11,29 @@ test "$(id -un)" = baiwen && test -x "$dest/runtime/bin/python" && test -s "$des
     echo "需要使用已部署灯控服务的参考镜像，并以 baiwen 用户运行。" >&2; exit 1;
 }
 systemctl cat "$unit" >/dev/null
-for f in startup_light.py moods.py desk_lamp.py panel.py lampbot_client.py; do
+files="startup_light.py moods.py desk_lamp.py panel.py lampbot_client.py"
+if test "$scene" = arm-first; then
+    files="$files arm_startup.py"
+    # The automatic path is specific to this calibrated reference lamp.
+    for f in lamp_arm.py scenes.py calibration/lamp5.json calibration/teach-set-1798179992864291766.json; do
+        cmp "$src/$f" "$dest/$f" || { echo "参考镜像或标定不一致，未启用起身" >&2; exit 1; }
+    done
+    test -w "$dest/offline/v4/records"
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    # Install into a separate import directory. Keep the daily owner untouched.
+    arm_src=$(mktemp -d "$dest/offline/v4/arm-first.XXXXXX")
+    cp "$src"/offline/v4/src/*.py "$arm_src/"
+    cp "$src/arm_startup.py" "$arm_src/"
+    (cd "$dest" && PYTHONPATH="$arm_src:$dest" "$dest/runtime/bin/python" "$arm_src/boot4.py" --check) || {
+        echo "五轴只读检查未通过，未更改启动服务。" >&2; exit 1;
+    }
+fi
+for f in $files; do
     "$dest/runtime/bin/python" -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")' "$src/$f"
 done
 sudo -v
 backup=$(mktemp -d "$HOME/a1-light-backup.XXXXXX")
 echo "灯控备份 $backup"
-files="startup_light.py moods.py desk_lamp.py panel.py lampbot_client.py"
 for f in $files; do
     if test -f "$dest/$f"; then cp -p "$dest/$f" "$backup/$f"; fi
 done
@@ -44,6 +60,10 @@ for f in $files; do
     mv "$temp" "$dest/$f"
 done
 printf '[Service]\nEnvironment=LAMP_STARTUP_SCENE=%s\n' "$scene" > "$backup/new.conf"
+if test "$scene" = arm-first; then
+    printf 'Environment=LAMP_ARM_STARTUP_SRC=%s\nEnvironment=LAMP_ARM_INSTALLED_BOOT=%s\n' \
+        "$arm_src" "$(cat /proc/sys/kernel/random/boot_id)" >> "$backup/new.conf"
+fi
 sudo install -d "$conf"
 sudo install -m644 "$backup/new.conf" "$conf/customer-startup.conf"
 sudo systemctl daemon-reload

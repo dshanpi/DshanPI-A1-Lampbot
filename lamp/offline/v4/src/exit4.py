@@ -8,12 +8,26 @@ IDS=(1,2,3,4,5)
 REST=(2050,1035,3153,2768,2625)
 REBOOT_REST=(2004,1040,3156,2750,2636)
 END=3080
-ELBOW_COMMAND_MAX=plan['elbow_flex']['range_max']
+# A wider device register must not expand the measured take-up trajectory.
+ELBOW_COMMAND_MAX=min(3154,plan['elbow_flex']['range_max'])
 SUPPORT=(0,1,3,4)
 
+def support_limits(rest):
+    return (8,3,3,10) if rest==REBOOT_REST else (3,3,3,3)
+
 def same_support(q,rest):
-    limits=(8,3,3,10) if rest==REBOOT_REST else (3,3,3,3)
-    return all(abs(q[k]-rest[k])<=n for k,n in zip(SUPPORT,limits))
+    return all(abs(q[k]-rest[k])<=n for k,n in zip(SUPPORT,support_limits(rest)))
+
+def pose_mismatches(q):
+    """Explain a measured rest. Never choose a replacement pose or a target."""
+    guard(len(q)==5 and all(type(x) is int for x in q),'invalid encoder frame')
+    result={}
+    for name,rest in (('A',REST),('B',REBOOT_REST)):
+        bad=[k+1 for k,n in zip(SUPPORT,support_limits(rest)) if abs(q[k]-rest[k])>n]
+        if not rest[2]-2<=q[2]<=rest[2]:
+            bad.append(3)
+        result[name]=sorted(bad)
+    return result
 
 def idle_tolerance(start,k):
     return int(k in (0,4) and same_support(start,REBOOT_REST))
@@ -35,7 +49,7 @@ def support_matches(start,goal,actual,shoulder=None):
 def check_target(start,old,target,actual,shoulder=None):
     guard(identified(start) and len(old)==len(actual)==len(target)==5,'wrong start')
     guard(all(old[k]==target[k] for k in SUPPORT) and support_matches(start,old,actual,shoulder),'other joint')
-    # The unpowered encoder may sit two counts beyond the EEPROM target
+    # The unpowered encoder may sit two counts beyond the inward command
     # ceiling. Only the first inward setpoint can bridge that discrepancy.
     expected=first_target(start) if old[2]==start[2] else old[2]-1
     guard(END<=target[2]==expected<=ELBOW_COMMAND_MAX and target[2]<old[2]<=start[2] and

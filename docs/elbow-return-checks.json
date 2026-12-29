@@ -1,0 +1,1204 @@
+{
+  "state": "on hold for hardware checks",
+  "versions": {
+    "original": "cf8d625",
+    "candidate": "tracking-only isolated pitch temperature review and metered elbow return, offline only",
+    "pre_metering_contact_show4_sha256": "0e0132f3ce03c06e18c6df52b28fc259fd889d82c1362e8f495d4b0e894e4231",
+    "bench": "58f3685 and prior, see individual log labels",
+    "before_temperature_review": "586e801"
+  },
+  "checks": [
+    {
+      "log": "desk-contact-1798514917288436701.jsonl",
+      "sha256": "f0c7bf539b454444191ceff00f5476d9db4ae535f8bb565adf536efe1b25867e",
+      "result": "stopped",
+      "reason": "elbow failed to break away",
+      "return_only": false,
+      "completed_return": false,
+      "duration_s": 2.34,
+      "start_temp": 35,
+      "first_3_ms": 1211,
+      "middle": {
+        "max_ms": 644,
+        "total_200ms": 1313
+      },
+      "travel": {
+        "max_ms": 644,
+        "total_200ms": 644
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 40,
+      "peak_gap": 52,
+      "peak_current_raw": 74,
+      "peak_load": 428,
+      "min_elbow_v": 5.0,
+      "name": "unchanged path in 59e5294",
+      "final_readback": {
+        "ticks": [
+          2157,
+          1614,
+          2154,
+          2867,
+          2594
+        ],
+        "raw_goals": [
+          2155,
+          1614,
+          2121,
+          2888,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798516486296203349.jsonl",
+      "sha256": "3706544cf7f6e2f3e6842c26fd36b28883d87b561f83821863896f082d2e20c2",
+      "result": "stopped",
+      "reason": "recurring voltage",
+      "return_only": false,
+      "completed_return": false,
+      "name": "early pickup, search stopped",
+      "final_readback": {
+        "ticks": [
+          2017,
+          1501,
+          2172,
+          2700,
+          2594
+        ],
+        "raw_goals": [
+          2016,
+          1485,
+          2160,
+          2702,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "last_pitch_reviews": [
+        {
+          "volts": 4.8,
+          "confirm": 5.2,
+          "short": [
+            5.2,
+            5.2,
+            5.2
+          ]
+        },
+        {
+          "volts": 4.8,
+          "confirm": 5.2,
+          "short": [
+            5.2,
+            5.2,
+            5.2
+          ]
+        }
+      ],
+      "interval_ms": 290
+    },
+    {
+      "log": "desk-contact-1798516581600154025.jsonl",
+      "sha256": "bf84835bf1ea23f5ef4ab54371a73ebf1472eaadf72119096e35151611a29813",
+      "result": "stopped",
+      "reason": "elbow failed to break away",
+      "return_only": true,
+      "completed_return": false,
+      "name": "early pickup, recovery only",
+      "final_readback": {
+        "ticks": [
+          2162,
+          1599,
+          2154,
+          2837,
+          2594
+        ],
+        "raw_goals": [
+          2162,
+          1601,
+          2121,
+          2862,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "recovery_only_elbow": {
+        "peak_gap": 52,
+        "peak_load": 428,
+        "peak_current_raw": 77,
+        "min_v": 5.0,
+        "start_temp": 35,
+        "last_observed_plateau_ms": 678
+      }
+    },
+    {
+      "log": "desk-contact-1798516727515700296.jsonl",
+      "sha256": "2048a54e761124518949666cfe2f5864b0af35b43afe2ae16df0de4cdc57083b",
+      "result": "unverified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": false,
+      "name": "maintenance support 1",
+      "final_readback": {
+        "ticks": [
+          2131,
+          1658,
+          2154,
+          2986,
+          2594
+        ],
+        "raw_goals": [
+          2129,
+          1651,
+          2137,
+          2985,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "support_verified": true
+    },
+    {
+      "log": "desk-contact-1798516991986838785.jsonl",
+      "sha256": "a3082edfe133a73a30694183dee1d2e31e696db5e3bfcfe2c6fc9f5b46e1867a",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": true,
+      "completed_return": false,
+      "name": "maintenance return 1",
+      "final_readback": {
+        "ticks": [
+          2078,
+          1749,
+          2040,
+          3173,
+          2594
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798517039395229784.jsonl",
+      "sha256": "f2e5fe56f42d547ef79bde0849a13827a1753be7fa72a33dcc1c5e456b5892eb",
+      "result": "stopped",
+      "reason": "elbow failed to break away",
+      "return_only": false,
+      "completed_return": false,
+      "duration_s": 3.329,
+      "start_temp": 32,
+      "first_3_ms": 1914,
+      "middle": {
+        "max_ms": 848,
+        "total_200ms": 2090
+      },
+      "travel": {
+        "max_ms": 848,
+        "total_200ms": 1090
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 23,
+      "peak_gap": 52,
+      "peak_current_raw": 76,
+      "peak_load": 428,
+      "min_elbow_v": 4.9,
+      "name": "delayed pickup, pitch check",
+      "final_readback": {
+        "ticks": [
+          2119,
+          1675,
+          2135,
+          2992,
+          2594
+        ],
+        "raw_goals": [
+          2120,
+          1675,
+          2103,
+          3017,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798517119395446197.jsonl",
+      "sha256": "f538ad77cd8fcf1520a1d3e03371d4d9fffcc0ea010a9bd4405746953ea2a75b",
+      "result": "unverified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": false,
+      "name": "maintenance support 2",
+      "final_readback": {
+        "ticks": [
+          2119,
+          1681,
+          2135,
+          3020,
+          2594
+        ],
+        "raw_goals": [
+          2121,
+          1667,
+          2114,
+          3017,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "support_verified": true
+    },
+    {
+      "log": "desk-contact-1798517275642065487.jsonl",
+      "sha256": "d291b9c1ffeea0c51fccbe7aa7474805c2fbd8b1ab7d508c494bdf4eb51cdc7d",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": true,
+      "completed_return": false,
+      "name": "maintenance return 2",
+      "final_readback": {
+        "ticks": [
+          2079,
+          1749,
+          2046,
+          3173,
+          2594
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "replay": {
+    "input": "fixed observed positions and targets",
+    "logs": 120,
+    "frames": 32063,
+    "drops_over_025": [
+      550,
+      0
+    ],
+    "summary_sha256": "78fdb9ea91d703dcc3846b493a4bdb99f85c83af8ef2a5764c82db16dd5e1b79"
+  },
+  "candidate_sha256": {
+    "lamp/offline/v4/src/bridge4.py": "8db4b1e5b65a8e86ab3ad2b855de2a549920be2789396223f353522a8ea0b195",
+    "lamp/offline/v4/src/contact_rise4.py": "93f219420db5af95cd7a8dd31026e0d80c130ea7c17b505f6dd92af7b09e1747",
+    "lamp/offline/v4/src/contact_show4.py": "9a94b242b9b7a264f157466f2723c083f46639634459e0a6c079ae11f5549261",
+    "lamp/offline/v4/src/desk_status4.py": "6812c0ccb6cd4938db5d04f0c708c96e40299874dec9435cf60533adf55aaed2",
+    "lamp/offline/v4/src/return_metrics4.py": "fbcd76697ab958cc02bf82bdb28f9fa3d96b3a1823388fa738013148aac6d092",
+    "lamp/offline/v4/src/scene4.py": "3b3928a14f4afb84a801350f090cdefc5ab6aabea1a6d97901b56ed9838699d6",
+    "lamp/offline/v4/src/wrist_audit4.py": "5af17fee79c44fc88186a80969b9ecaa9169e60d5df6fb2d5b3d5912eae8d43b",
+    "lamp/offline/v4/tests/replay_elbow_packets.py": "21bb43990e625d9975add7914b173be2b9f88fb617fab34af1d607e05cc1646c",
+    "lamp/offline/v4/tests/replay_return_controller.py": "f5600cb374bd6f30fb9b1999abfa703bdf77d64a6301001f26ed2c5dd7fefae7",
+    "lamp/offline/v4/tests/test_pitch_temperature4.py": "112987917f13421d0340509e51ea0a149c81c47cff7cf66216c7a7a72b23c99a"
+  },
+  "stationary": {
+    "samples": 8109,
+    "elapsed_s": 1268,
+    "ticks": [
+      2079,
+      1749,
+      2046,
+      3173,
+      2594
+    ],
+    "elbow_start_end_c": [
+      43,
+      38
+    ],
+    "below_4_9_by_axis": [
+      0,
+      0,
+      0,
+      4,
+      11
+    ],
+    "sha256": "767c57d52e95ffbbe540b4f30f83ee19e7e65b100dd89148b43b421d212ed34d"
+  },
+  "bench": [
+    {
+      "log": "desk-contact-1798520680227491440.jsonl",
+      "sha256": "99a8bfade3b6fa5409182ace95cffebfa994be7a9dc9b5957e8da1aacc85c8b6",
+      "result": "stopped",
+      "reason": "desk bearing conditions changed",
+      "return_only": false,
+      "completed_return": false,
+      "name": "maintenance hold, interrupted check",
+      "final_readback": {
+        "ticks": [
+          2079,
+          1749,
+          2046,
+          3173,
+          2594
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2016,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798521995676581898.jsonl",
+      "sha256": "2b46178e025562200a1751182d961690d0642c14c0b4fecb5e302c530d7dcab6",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": false,
+      "name": "maintenance hold, normal desk preload restored",
+      "outcome": null,
+      "final_readback": {
+        "ticks": [
+          2079,
+          1749,
+          2046,
+          3173,
+          2594
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798522021479960164.jsonl",
+      "sha256": "148b683d905af38ddd71f1fa3548918f8ee6f0159bbe2e532cf8fcab0fbf54fb",
+      "result": "unverified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": false,
+      "name": "maintenance lift only",
+      "final_readback": {
+        "ticks": [
+          2213,
+          1503,
+          2166,
+          2671,
+          2594
+        ],
+        "raw_goals": [
+          2217,
+          1485,
+          2160,
+          2655,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798522606615393085.jsonl",
+      "sha256": "40428513ef89cc8b99457c6fdc1cd3c01ff9fdacf81029548785432fcbb0781e",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": true,
+      "duration_s": 5.393,
+      "start_temp": 30,
+      "first_3_ms": 1188,
+      "middle": {
+        "max_ms": 302,
+        "total_200ms": 1328
+      },
+      "travel": {
+        "max_ms": 302,
+        "total_200ms": 1027
+      },
+      "longest_travel_hold": {
+        "tick": 2142,
+        "samples": 16,
+        "duration_ms": 302,
+        "reference": [
+          2105,
+          2094
+        ],
+        "goal": [
+          2105,
+          2094
+        ],
+        "load": [
+          304,
+          396
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 113,
+      "peak_gap": 48,
+      "peak_current_raw": 70,
+      "peak_load": 396,
+      "min_elbow_v": 5.0,
+      "name": "pre-metering, search from look",
+      "input": "lamp_camera",
+      "outcome": "no_person",
+      "final_readback": {
+        "ticks": [
+          2077,
+          1751,
+          2040,
+          3173,
+          2594
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798522705156601851.jsonl",
+      "sha256": "a0fcfeb9334d5447e1c30418d58be820d74d971dd9457a06b2afdbb766aa28e4",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": true,
+      "duration_s": 5.396,
+      "start_temp": 30,
+      "first_3_ms": 1112,
+      "middle": {
+        "max_ms": 363,
+        "total_200ms": 1676
+      },
+      "travel": {
+        "max_ms": 363,
+        "total_200ms": 1373
+      },
+      "longest_travel_hold": {
+        "tick": 2130,
+        "samples": 18,
+        "duration_ms": 363,
+        "reference": [
+          2091,
+          2078
+        ],
+        "goal": [
+          2091,
+          2078
+        ],
+        "load": [
+          320,
+          424
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 117,
+      "peak_gap": 52,
+      "peak_current_raw": 80,
+      "peak_load": 428,
+      "min_elbow_v": 5.0,
+      "name": "pre-metering, follow 1",
+      "input": "generated_moving_face",
+      "outcome": "followed",
+      "final_readback": {
+        "ticks": [
+          2083,
+          1753,
+          2042,
+          3173,
+          2588
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "follow_s": 59.984,
+      "pitch_peak_notice": 239,
+      "wrist": {
+        "turns": 14,
+        "unresolved": 0,
+        "pauses_100ms": 14,
+        "longest_ms": 282.1,
+        "unresolved_windows": [],
+        "response_max_ms": 384
+      },
+      "wrist_response": {
+        "count": 14,
+        "unresolved": 0,
+        "median_ms": 260,
+        "max_ms": 384
+      }
+    },
+    {
+      "log": "desk-contact-1798522801580671717.jsonl",
+      "sha256": "ea52147e9bbf7967f39d4d1fb89d117c848991207296f30b4f6c39609c75a5c4",
+      "result": "stopped",
+      "reason": "load",
+      "return_only": false,
+      "completed_return": false,
+      "name": "pre-metering, follow 2",
+      "input": "generated_moving_face",
+      "stop_scan": {
+        "temps": [
+          24,
+          29,
+          30,
+          28,
+          26
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.2,
+          5.2,
+          5.2
+        ],
+        "load": [
+          65,
+          128,
+          88,
+          246,
+          40
+        ]
+      },
+      "after_stop": {
+        "temps": [
+          24,
+          29,
+          30,
+          28,
+          26
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.2,
+          5.2,
+          5.2
+        ],
+        "load": [
+          0,
+          128,
+          88,
+          64,
+          40
+        ]
+      },
+      "final_readback": {
+        "ticks": [
+          2300,
+          1500,
+          2170,
+          2733,
+          2588
+        ],
+        "raw_goals": [
+          2298,
+          1485,
+          2160,
+          2725,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "follow_s": 34.092,
+      "pitch_peak_notice": 232
+    },
+    {
+      "log": "desk-contact-1798522938544968615.jsonl",
+      "sha256": "be77bd1721d83ddb05a569b71dd6092916d34d5608dd97e66b0eae151c913a9d",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": true,
+      "completed_return": false,
+      "duration_s": 5.368,
+      "start_temp": 30,
+      "first_3_ms": 916,
+      "middle": {
+        "max_ms": 318,
+        "total_200ms": 1690
+      },
+      "travel": {
+        "max_ms": 318,
+        "total_200ms": 1449
+      },
+      "longest_travel_hold": {
+        "tick": 2130,
+        "samples": 16,
+        "duration_ms": 318,
+        "reference": [
+          2090,
+          2080
+        ],
+        "goal": [
+          2090,
+          2080
+        ],
+        "load": [
+          328,
+          408
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 25,
+      "peak_gap": 50,
+      "peak_current_raw": 74,
+      "peak_load": 412,
+      "min_elbow_v": 5.0,
+      "name": "pre-metering, separate return",
+      "outcome": null,
+      "final_readback": {
+        "ticks": [
+          2079,
+          1749,
+          2040,
+          3173,
+          2588
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798523070177614657.jsonl",
+      "sha256": "aee361be57f8a61208f7185c8b78249030c4f27d1838dd40530fa595e2996cab",
+      "result": "stopped",
+      "reason": "check temperature/supply",
+      "return_only": false,
+      "completed_return": false,
+      "name": "metered pitch, first attempt",
+      "input": "generated_moving_face",
+      "stop_scan": {
+        "temps": [
+          24,
+          29,
+          31,
+          40,
+          26
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.2,
+          5.2,
+          5.2
+        ],
+        "load": [
+          51,
+          120,
+          88,
+          52,
+          40
+        ]
+      },
+      "after_stop": {
+        "temps": [
+          24,
+          29,
+          31,
+          27,
+          26
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.2,
+          5.2,
+          5.3
+        ],
+        "load": [
+          20,
+          120,
+          88,
+          28,
+          40
+        ]
+      },
+      "final_readback": {
+        "ticks": [
+          2312,
+          1499,
+          2170,
+          2722,
+          2588
+        ],
+        "raw_goals": [
+          2314,
+          1485,
+          2160,
+          2723,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "follow_s": 13.149,
+      "pitch_peak_notice": 220
+    },
+    {
+      "log": "desk-contact-1798523358438296463.jsonl",
+      "sha256": "a1167ffc1842817964b89c1d1b51291a91f080d46dad0920a0eb4213b64f9beb",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": true,
+      "completed_return": false,
+      "duration_s": 5.335,
+      "start_temp": 30,
+      "first_3_ms": 1236,
+      "middle": {
+        "max_ms": 382,
+        "total_200ms": 1728
+      },
+      "travel": {
+        "max_ms": 320,
+        "total_200ms": 1024
+      },
+      "longest_travel_hold": {
+        "tick": 2154,
+        "samples": 16,
+        "duration_ms": 320,
+        "reference": [
+          2116,
+          2105
+        ],
+        "goal": [
+          2116,
+          2105
+        ],
+        "load": [
+          308,
+          404
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 110,
+      "peak_gap": 49,
+      "peak_current_raw": 71,
+      "peak_load": 404,
+      "min_elbow_v": 5.0,
+      "name": "metered pitch, separate return after temperature check",
+      "outcome": null,
+      "final_readback": {
+        "ticks": [
+          2078,
+          1751,
+          2040,
+          3169,
+          2588
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "log": "desk-contact-1798523413420373616.jsonl",
+      "sha256": "9c047a8ab3145f9a174bd4ca40aa0dd6a1bcfbcc0eb044a41e8a2d8b758da9e8",
+      "result": "stopped",
+      "reason": "recurring voltage",
+      "return_only": false,
+      "completed_return": false,
+      "name": "metered pitch, voltage interruption",
+      "input": "generated_moving_face",
+      "stop_scan": {
+        "temps": [
+          24,
+          29,
+          30,
+          27,
+          27
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.2,
+          4.8,
+          5.2
+        ],
+        "load": [
+          0,
+          152,
+          88,
+          141,
+          24
+        ]
+      },
+      "after_stop": {
+        "temps": [
+          24,
+          29,
+          30,
+          27,
+          27
+        ],
+        "volts": [
+          5.2,
+          5.2,
+          5.2,
+          5.2,
+          5.2
+        ],
+        "load": [
+          0,
+          152,
+          88,
+          56,
+          24
+        ]
+      },
+      "final_readback": {
+        "ticks": [
+          2346,
+          1503,
+          2170,
+          2740,
+          2594
+        ],
+        "raw_goals": [
+          2345,
+          1485,
+          2160,
+          2734,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "follow_s": 5.379,
+      "pitch_peak_notice": 207
+    },
+    {
+      "log": "desk-contact-1798523643700854593.jsonl",
+      "sha256": "2de6657afb369f829d8de16c36e49d7466bae08d295082ab5b0de9c49e2cfda2",
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": true,
+      "completed_return": false,
+      "duration_s": 5.368,
+      "start_temp": 29,
+      "first_3_ms": 925,
+      "middle": {
+        "max_ms": 507,
+        "total_200ms": 709
+      },
+      "travel": {
+        "max_ms": 507,
+        "total_200ms": 709
+      },
+      "longest_travel_hold": {
+        "tick": 2130,
+        "samples": 26,
+        "duration_ms": 507,
+        "reference": [
+          2092,
+          2078
+        ],
+        "goal": [
+          2092,
+          2078
+        ],
+        "load": [
+          308,
+          424
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 26,
+      "peak_gap": 52,
+      "peak_current_raw": 78,
+      "peak_load": 428,
+      "min_elbow_v": 5.0,
+      "name": "separate return after voltage check",
+      "outcome": null,
+      "final_readback": {
+        "ticks": [
+          2081,
+          1753,
+          2040,
+          3173,
+          2594
+        ],
+        "raw_goals": [
+          2080,
+          1744,
+          2006,
+          3171,
+          2592
+        ],
+        "torque_on": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "previous_candidate_sha256": {
+    "lamp/offline/v4/src/contact_rise4.py": "b1d518ddf8c4219e9e23e59a24dfe888a6a04aa4d52e839d4cd992efaa1800de",
+    "lamp/offline/v4/src/contact_show4.py": "a20b3152fb6fc82c6613d36d270809383d491e118d0f764264899e442b04a921",
+    "lamp/offline/v4/src/desk_status4.py": "6812c0ccb6cd4938db5d04f0c708c96e40299874dec9435cf60533adf55aaed2",
+    "lamp/offline/v4/src/return_metrics4.py": "fbcd76697ab958cc02bf82bdb28f9fa3d96b3a1823388fa738013148aac6d092"
+  },
+  "wrist_stationary_review": {
+    "samples": 2305,
+    "file": "wrist-still-1798524113401927946.jsonl",
+    "sha256": "2f01a35c9143acf3328e24ed285d9c2b6f49bfbd7ae0cb53f0d57e3ecd2fb870",
+    "seconds": 360.052,
+    "ticks": [
+      2081,
+      1753,
+      2040,
+      3173,
+      2594
+    ],
+    "torque": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "temperature_range": [
+      26,
+      28
+    ],
+    "below_5": [
+      {
+        "index": 279,
+        "at": 1798524156.769891,
+        "volts": 4.7,
+        "temp": 27,
+        "short": [
+          5.2,
+          5.2,
+          5.2
+        ]
+      },
+      {
+        "index": 1227,
+        "at": 1798524305.0881977,
+        "volts": 4.9,
+        "temp": 27,
+        "short": [
+          5.2,
+          5.2,
+          5.2
+        ]
+      },
+      {
+        "index": 1228,
+        "at": 1798524305.31939,
+        "volts": 4.8,
+        "temp": 27,
+        "short": [
+          5.2,
+          5.2,
+          5.2
+        ]
+      }
+    ]
+  },
+  "wrist_history": {
+    "totals": {
+      "frames": 592994,
+      "triples": 569970,
+      "logs": 211,
+      "short_temperature_peaks": 251,
+      "paired_stop": 5,
+      "isolated_high_stop": 1
+    },
+    "low_voltage_reviews": {
+      "missing_full": 16,
+      "higher_on_rereads": 288,
+      "missing_short": 1,
+      "low_again_full": 1
+    },
+    "exceptions": {
+      "desk-contact-1798513451853885725.jsonl": {
+        "isolated_high_stop": 0,
+        "checks": {
+          "higher_on_rereads": 1,
+          "low_again_full": 1
+        }
+      },
+      "desk-contact-1798523070177614657.jsonl": {
+        "isolated_high_stop": 1,
+        "checks": {
+          "higher_on_rereads": 1
+        }
+      }
+    }
+  },
+  "packet_replay": {
+    "logs": 125,
+    "frames": 33376,
+    "three_tick_packets": [
+      49,
+      0
+    ],
+    "max_end_difference": 0,
+    "max_difference": 4,
+    "changed": 241,
+    "max_ms": 182,
+    "sha256": "de368ee6e3b2cdb547a7fa740ecd44c56189bf18efc1295ce7c740c779cf98c8"
+  },
+  "controller_replay": {
+    "logs": 125,
+    "sha256": "2756a312a192ac4ac39a5888f77faefe3afdbbaf87757e438fa060f28a0c7882",
+    "endpoints": [
+      124,
+      124
+    ],
+    "consecutive_steps_ge_2": [
+      47,
+      0
+    ],
+    "other_axis_changes": 0,
+    "different_outcomes": 0
+  },
+  "pitch_temperature_review": {
+    "trigger": "desk-contact-1798523070177614657.jsonl",
+    "real": "prior_scan, tick_scan",
+    "simulated": "all post-trigger samples and further control ticks",
+    "tests": 681,
+    "regression_sha256": "5f1185a6e9c2b7db5ddf3955556db43844568db976c22f94a3131895e1153af1",
+    "real_motion_test": false
+  }
+}

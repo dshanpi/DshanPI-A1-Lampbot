@@ -12,6 +12,8 @@ ws2812.dtbo: ws2812.dts
 
 test:
 	python3 -B test_lamp.py
+	@set -e; tmp=$$(mktemp ./test_encode.XXXXXX); trap 'rm -f "$$tmp"' EXIT; \
+	$(CC) -std=c99 -Wall -Wextra -Werror test_encode.c -o "$$tmp"; "$$tmp"
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) clean

@@ -4,6 +4,7 @@ from collections import deque
 from math import ceil
 
 from lamp_arm import Arm, guard, pack, within
+from desk_thermal4 import valid_desk_temperatures
 from powerwatch4 import IDS
 from servo import FoldRiseSpeeds,SceneSpeeds,read,sync_positions,word
 from trajectory4 import Curve
@@ -130,6 +131,7 @@ def unload_excess(fd,cancelled,record):
         cancelled()
         h=sample(fd,capture_wrist5=True)
         record('relief_review',h)
+        guard(valid_desk_temperatures(h.get('temps')), 'temperature outside demo range')
         if min(h['volts'])>=4.9:
             break
         time.sleep(.03)
@@ -211,6 +213,25 @@ def rolling_packet(curve, clock, scale, previous, feedback, elbow_offset=0.,fold
     return changes,speeds
 
 
+def return_scale(gap):
+    # The elbow carries a static load on this diagonal. Let the wrist and
+    # shoulder brake progressively through normal wrist interpolation lag.
+    # Preserve full braking for abnormal shoulder, wrist or elbow error.
+    if gap[1]>37 or gap[3]>41 or gap[2]>52:
+        return max(.30,min(1.,(50-max(gap[1:4]))/15.))
+    error=max(gap[1],gap[3],gap[2]-18)
+    return max(.30,min(1.,(50-error)/15.))
+
+
+def return_elbow_goal(old, target, position, last_step, drive, current):
+    """Meter catch-up after the loaded elbow starts moving again."""
+    # A breakaway can free several counts of the 52-count allowance in
+    # one tick. Do not immediately refill all of it, or bank unused steps.
+    loaded = position-old >= 47 or drive > 404 or current > 64
+    step = 1 if loaded or last_step >= 2 else 2
+    return min(old, max(target, old-step, position-52))
+
+
 def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,transfer=False,pickup=False,
                 pickup_gap=55,rolling=False,loaded_clock=False,desk_stroke=False):
     arm=Arm.__new__(Arm)
@@ -240,6 +261,7 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
     elbow_bias=h['ticks'][2]-q[2]
     elbow_speed=0.
     last_elbow=h['ticks'][2]
+    last_return_step=0
     while True:
         t=time.monotonic()
         dt=t-last
@@ -307,10 +329,8 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
             # the required command. Reach the bounded reference at the
             # original curve speed; freeze the group there until it moves.
             speed=1. if gap[2]<pickup_gap else 0.
-        if desk_stroke and q[2]<=p[2] and gap[2]<pickup_gap and max(gap[1],gap[3])<=37:
-            # The supported return carries a static elbow offset. Crossing 40
-            # counts should not switch the shared clock from braking to cruise.
-            speed=max(.30,min(1.,(50-max(gap[1],gap[3]))/15.))
+        if desk_stroke and q[2]<=p[2] and gap[2]<pickup_gap:
+            speed=return_scale(gap)
         if loaded_clock:
             # A held elbow carries a static encoder offset; crossing that offset
             # should not abruptly brake and restart the other joints.
@@ -344,16 +364,22 @@ def coordinated(fd,h,capture,cancelled,record,curve,full=False,breakaway=False,t
                 offset*=1.-blend
             changes,speeds=rolling_packet(curve,clock,scale,q,h['feedback'],offset,
                                           fold_rise=loaded_clock,desk_stroke=desk_stroke)
-            if (loaded_clock or desk_stroke) and 3 in changes and changes[3]<q[2]:
+            if (loaded_clock or desk_stroke or pickup) and 3 in changes and changes[3]<q[2]:
                 # Maintain supporting bias without winding up at a stationary
                 # encoder. Shoulder and wrist can still reach the next support.
                 shaft=p[2]
                 gap_limit=55 if loaded_clock else 52
                 if loaded_clock and changes[3]<shaft-gap_limit and elbow_speed<-45. and h['load'][2]<400:
                     shaft=latest_descending_elbow(fd,shaft)
-                changes[3]=min(q[2],max(changes[3],shaft-gap_limit))
+                if desk_stroke:
+                    changes[3]=return_elbow_goal(q[2],changes[3],shaft,last_return_step,
+                                                 h['load'][2],h['feedback'][2][3]&0x7fff)
+                else:
+                    changes[3]=min(q[2],max(changes[3],shaft-gap_limit))
                 if changes[3]==q[2]:
                     del changes[3],speeds[3]
+            if desk_stroke:
+                last_return_step=q[2]-changes.get(3,q[2])
             if changes:
                 cancelled()
                 sync_positions(fd,changes,speeds)

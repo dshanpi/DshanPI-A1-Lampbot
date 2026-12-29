@@ -9,6 +9,43 @@ from trajectory4 import Curve, DESK, HIGH, LOOK, READ
 
 
 class ContactSceneTest(unittest.TestCase):
+    def test_projection_bounds_turn_correction_and_leaves_small_sweeps_unchanged(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        show=FromLook(SimpleNamespace(a=a,phase='read',queue=[],reason=''),0.,'greet',60)
+        show.face_solution={'pitch_ticks':2668}
+        show.filtered_pitch=2668.
+        show.subject_pitch_rate=10.
+        show.pitch_rate_peak=30.
+        show.subject_pitch_accel=-100.
+        self.assertAlmostEqual(show.projected_pitch(.06),2670.)
+        show.cue_path=None
+        self.assertAlmostEqual(show.projected_pitch(.06),2665.)
+        self.assertAlmostEqual(show.projected_pitch(.21),2670.2)
+        show.subject_pitch_accel=100.
+        self.assertAlmostEqual(show.projected_pitch(.06),2675.)
+        show.pitch_rate_peak=9.
+        self.assertAlmostEqual(show.projected_pitch(.06),2670.)
+        show.pitch_rate_peak=30.
+        show.face_solution=None
+        self.assertAlmostEqual(show.projected_pitch(.06),2670.)
+
+    def test_stop_scan_retains_each_raw_reply_without_reusing_missing_axes(self):
+        from contact_show4 import stop_scan
+        self.assertIsNone(stop_scan(None))
+        replies={i:bytearray(31) for i in range(1,6)}
+        replies[4][22:24]=bytes((52,40))
+        full=stop_scan((1.,replies))
+        self.assertTrue(full['complete'])
+        self.assertEqual((full['replies'][3]['volts'],full['replies'][3]['temp']),(5.2,40))
+        del replies[5]
+        replies[4][23]=23
+        partial=stop_scan((2.,replies))
+        self.assertFalse(partial['complete'])
+        self.assertEqual(len(partial['replies']),4)
+        self.assertEqual(full['replies'][3]['raw'][23],40)
+
     def test_return_relief_requires_current_trace_and_matching_readback(self):
         import json
         from tempfile import TemporaryDirectory
@@ -30,6 +67,42 @@ class ContactSceneTest(unittest.TestCase):
             (folder/'desk-contact-2.jsonl').write_text('{"stage":"final_readback"}\n')
             self.assertFalse(recent_return_relief(h))
 
+    def test_late_elbow_may_settle_only_toward_the_existing_relief_goal(self):
+        from contact_show4 import settled_elbow
+        q=[2105,1696,2097,3075,2592]
+        h=dict(raw_goals=q,ticks=[2104,1703,2111,3077,2593],load=[0,64,120,24,0],
+               locked=[1]*5,torque_on=[1]*5,volts=[5.2]*5,feedback=[[g,0,0,0,0,0] for g in q])
+        held=dict(h,ticks=[2106,1700,2130,3078,2594],load=[0,40,404,32,24])
+        review=dict(held,raw_goals=[2105,1696,2078,3075,2592])
+        args=(review,held,held,'elbow failed to break away')
+        self.assertTrue(settled_elbow(h,*args))
+        for change in (dict(raw_goals=review['raw_goals']),dict(volts=[4.8]*5),dict(locked=[0]*5),
+                       dict(ticks=[2104,1703,2095,3077,2593]),dict(ticks=[2104,1703,2111,3087,2593]),
+                       dict(load=[0,64,272,24,0]),dict(feedback=h['feedback'][:-1])):
+            self.assertFalse(settled_elbow(dict(h,**change),*args))
+        self.assertFalse(settled_elbow(h,review,held,held,'current or drive limit'))
+
+    def test_resumed_pickup_caps_the_next_packet_and_still_stops_on_stall(self):
+        from contact_rise4 import coordinated
+        q=[2122,1664,2102,3012,2592]
+        pos=[2121,1667,2153,3007,2594]
+        curve=Curve(q,[(READ,32)])
+        h=dict(ticks=pos,raw_goals=q,torque_on=[1]*5,actual_caps=[1000]*5,
+               feedback=[[g,0,0,0,0,0] for g in q],load=[0]*5)
+        def capture(stage):
+            return h
+        def write(fd,changes,speeds):
+            self.assertEqual(changes,{3:2101})
+            h['raw_goals']=[2122,1664,2101,3012,2592]
+        with patch('contact_rise4.time.monotonic',side_effect=[i*.01 for i in range(128)]), \
+             patch('contact_rise4.time.sleep'), \
+             patch('contact_rise4.rolling_packet',return_value=({3:2099},{3:32})), \
+             patch('contact_rise4.sync_positions',side_effect=write) as send:
+            with self.assertRaisesRegex(RuntimeError,'elbow failed to break away'):
+                coordinated(None,h,capture,lambda:None,None,curve,full=True,pickup=True,
+                            pickup_gap=52,rolling=True)
+            self.assertEqual(send.call_count,1)
+
     def test_late_elbow_sample_only_accepts_nearby_downhill_feedback(self):
         from contact_rise4 import latest_descending_elbow
         for raw,expected in ((None,2920),(2916,2916),(2915,2920),(2921,2920)):
@@ -37,6 +110,39 @@ class ContactSceneTest(unittest.TestCase):
             with patch('contact_rise4.read',return_value=data) as reader:
                 self.assertEqual(latest_descending_elbow(None,2920),expected)
                 reader.assert_called_once_with(None,3,56,2)
+
+    def test_return_clock_does_not_collapse_above_37_counts(self):
+        from contact_rise4 import return_scale
+        for elbow in (35,47,52):
+            scales=[return_scale([0,8,elbow,w,0]) for w in range(34,42)]
+            self.assertEqual(scales[0],1.)
+            self.assertAlmostEqual(scales[-1],.6)
+            self.assertTrue(all(0<=a-b<.07 for a,b in zip(scales,scales[1:])))
+            self.assertAlmostEqual(scales[4],.80)
+        for shoulder,elbow,wrist in ((38,52,38),(12,52,42),(12,53,38)):
+            self.assertEqual(return_scale([0,shoulder,elbow,wrist,0]),.30)
+
+    def test_return_burst_after_elbow_2130_plateau(self):
+        from contact_rise4 import return_elbow_goal
+        # Original successive targets were 2076, 2073 after the 507 ms hold.
+        self.assertEqual(return_elbow_goal(2078,2075,2130,0,424,75),2078)
+        self.assertEqual(return_elbow_goal(2078,2075,2128,0,400,55),2077)
+        self.assertEqual(return_elbow_goal(2077,2074,2125,1,384,45),2076)
+        self.assertEqual(return_elbow_goal(2076,2073,2121,1,356,49),2074)
+        self.assertEqual(return_elbow_goal(2074,2071,2118,2,344,40),2073)
+        for drive,current in ((405,32),(324,65)):
+            self.assertEqual(return_elbow_goal(2074,2071,2118,0,drive,current),2073)
+
+    def test_return_goals_only_reduce_the_requested_travel(self):
+        from contact_rise4 import return_elbow_goal
+        for gap in range(61):
+            for delta in range(4):
+                for last in range(3):
+                    q=return_elbow_goal(2100,2100-delta,2100+gap,last,320,44)
+                    self.assertLessEqual(q,2100)
+                    self.assertGreaterEqual(q,2100-delta)
+                    self.assertLessEqual(2100+gap-q,max(gap,52))
+                    self.assertLessEqual(2100-q,1 if last==2 or gap>=47 else 2)
 
     def test_loaded_return_speed_profile_reaches_desk_for_either_elbow_offset(self):
         from contact_show4 import look_return_curve,on_supported_return,return_support
@@ -692,12 +798,83 @@ class ContactSceneTest(unittest.TestCase):
         self.assertFalse(show.confirm)
         trigger(1.10)
         self.assertEqual(show.confirm,10)
+        self.assertEqual(show.scan_review_period,.0125)
         for n in range(10):
-            show.run(1.19+.02*n,{})
+            show.run(1.19+show.scan_review_period*n,{})
         self.assertFalse(show.confirm)
         with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
             trigger(2.25)
         self.assertEqual(a.commands,[])
+
+    def test_waking_repeated_pitch_voltage_stays_latched_after_clean_short_reads(self):
+        a=Arm()
+        a.goal=[2217,1485,2160,2658,2592]
+        a.update()
+        a.pos=[2216,1501,2168,2656,2594]
+        a.current_load=[0,136,72,31,28]
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+        show=FromLook(c,0.,'greet',60)
+        replies=[[ms,5.2,23,0,0] for ms in (34,60,86)]
+        full=[1,2,98,10,0,0,100,0,232,3,0,0,0,0,0,1,96,10,0,0,31,0,52,23,0,0,0,98,10,1,0]
+        a.last_anomaly=dict(id=4,samples=replies,short_frames=replies,full_confirmation=dict(payload=full))
+        show.recheck(2.43,4,4.8,replies)
+        for i in range(12):
+            show.run(2.54+.02*i,{})
+        self.assertEqual((c.phase,show.confirm),('waking',0))
+        with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+            show.recheck(3.688,4,4.7,replies)
+        self.assertEqual(c.phase,'fault_hold')
+        self.assertEqual(a.commands,[])
+
+    def test_stationary_wake_repeat_requires_unchanged_verified_hold_and_latches_third(self):
+        for case in ('healthy','write','shift','load','moving','weak','early','alarm','during','third','late_low'):
+            with self.subTest(case=case):
+                a=Arm()
+                a.goal=[2217,1485,2160,2658,2592]
+                a.update()
+                a.steps=73
+                a.pos=[2216,1501,2168,2656,2594]
+                a.current_load=[0,136,72,31,28]
+                c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+                show=FromLook(c,0.,'greet',60)
+                def trigger(t,v):
+                    replies=[[ms,5.2,23,0,0] for ms in (34,60,86)]
+                    full=[1,2,98,10,0,0,100,0,232,3,0,0,0,0,0,1,96,10,0,0,31,0,52,23,0,0,0,98,10,1,0]
+                    raw=full[:]
+                    raw[22]=round(10*v)
+                    if case=='alarm':raw[25]=1
+                    a.last_anomaly=dict(id=4,volts=v,samples=replies,trigger_payload=raw,
+                        short_frames=[dict(ms=r[0],payload=[52,23,0,0,0]) for r in replies],
+                        full_confirmation=dict(payload=full))
+                    show.recheck(t,4,v,replies)
+                trigger(2.43,4.8)
+                self.assertEqual(show.confirm,12)
+                if case!='during':
+                    for i in range(12):
+                        a.volts[2]=5. if case=='weak' and i==4 else 5.2
+                        show.run(2.54+.02*i,{})
+                if case!='moving':show.cue_path=None
+                if case=='write':a.steps+=1
+                if case=='shift':a.pos[0]+=3
+                if case=='load':a.current_load[3]=128
+                if case not in ('healthy','third','late_low'):
+                    with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+                        trigger(2.82 if case=='early' else 3.688,4.7)
+                else:
+                    trigger(3.688,4.7)
+                    self.assertEqual(show.confirm,12)
+                    if case=='late_low':
+                        a.volts[1]=5.
+                        with self.assertRaisesRegex(RuntimeError,'unstable wake'):
+                            show.tick(3.80,{})
+                    else:
+                        for i in range(12):
+                            show.run(3.80+.02*i,{})
+                        self.assertEqual(show.confirm,0)
+                        if case=='third':
+                            with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
+                                trigger(4.10,4.8)
+                self.assertFalse(a.commands)
 
     def test_resume_speed_requires_consecutive_measured_motion_and_fresh_direction(self):
         a=Arm()
@@ -735,6 +912,65 @@ class ContactSceneTest(unittest.TestCase):
             show.notice_pose(.04,a.goal[0])
         self.assertLess(show.pitch_lead,4.)
         self.assertGreaterEqual(show.pitch_lead,4.-44.*.02)
+
+    def test_pitch_turn_coasts_through_zero_only_with_fresh_matching_evidence(self):
+        for sign in (-1.,1.):
+            for case in ('turn','waiting','stale','cue','near','opposed','slow','rest','braking'):
+                with self.subTest(sign=sign,case=case):
+                    a=Arm()
+                    a.goal=HIGH[:]
+                    a.update()
+                    c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+                    show=FromLook(c,0.,'greet',60)
+                    c.phase='notice'
+                    if case!='cue':
+                        show.cue_path=None
+                    show.waiting_person=case=='waiting'
+                    show.pitch_rate_peak=5. if case=='slow' else 32.
+                    show.face_solution={'pitch_ticks':a.pos[3]+10*sign}
+                    show.filtered_pitch=a.pos[3]+(2 if case=='near' else 10)*sign
+                    show.face_speed=0.
+                    show.face_acceleration=(-12. if case=='braking' else 12.)*sign
+                    show.pitch_lead=-4.*sign
+                    show.pitch_lead_rate=0. if case=='rest' else 72.*sign
+                    show.update_pitch_lead(.02,.21 if case=='stale' else .04,
+                                           (-3. if case=='opposed' else 3.)*sign)
+                    if case=='turn':
+                        self.assertGreater(sign*show.pitch_lead_rate,0.)
+                        self.assertTrue(-4.<sign*show.pitch_lead<=-2.)
+                    else:
+                        self.assertEqual((show.pitch_lead,show.pitch_lead_rate),(-4.*sign,0.))
+
+    def test_short_return_retains_running_bias_only_until_shaft_moves(self):
+        for sign in (-1.,1.):
+            for case in ('stuck','moving','near','stale','opposite','cue','loaded'):
+                with self.subTest(sign=sign,case=case):
+                    a=Arm()
+                    a.goal=HIGH[:]
+                    a.update()
+                    c=SimpleNamespace(a=a,phase='read',queue=[],reason='')
+                    show=FromLook(c,0.,'greet',60)
+                    c.phase='notice'
+                    if case!='cue':
+                        show.cue_path=None
+                    a.feedback[3][0]=a.pos[3]+sign*(8 if case=='loaded' else 1)
+                    show.filtered_pitch=a.pos[3]+sign*(2 if case=='near' else 6)
+                    show.face_solution={'pitch_ticks':show.filtered_pitch}
+                    show.subject_pitch_rate=-2.*sign
+                    show.pitch_rate_peak=12.
+                    show.face_speed=5.*sign
+                    show.face_acceleration=22.*sign
+                    show.pitch_shaft_rate=12.*sign if case=='moving' else 0.
+                    show.pitch_lead=(5.5 if case=='loaded' else 4.8)*sign
+                    before=sign*show.pitch_lead
+                    show.update_pitch_lead(.02,.18 if case=='stale' else .04,
+                                           (-5. if case=='opposite' else 5.)*sign)
+                    if case=='stuck':
+                        self.assertTrue(4.8<sign*show.pitch_lead<5.)
+                    else:
+                        self.assertLessEqual(sign*show.pitch_lead,before)
+                    if case=='moving':
+                        self.assertGreaterEqual(sign*show.pitch_lead,4.75)
 
     def test_short_and_long_pitch_reversals_take_up_friction_at_the_same_rate(self):
         offsets=[]
@@ -1040,6 +1276,31 @@ class ContactSceneTest(unittest.TestCase):
         show.send(q)
         self.assertEqual(a.goal[3],q[3])
 
+    def test_loaded_pitch_meters_pending_reference_without_holding_pan(self):
+        for sign in (-1,1):
+            for effort,pending,allowed in ((164,0,3),(175,1,1),(197,0,1),(207,0,0),(229,0,0)):
+                a=Arm()
+                a.goal=HIGH[:]
+                a.update()
+                c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+                show=FromLook(c,0.,'greet',60)
+                c.phase='notice'
+                shaft=2736
+                a.pos[3]=shaft
+                old=shaft+sign*10
+                a.goal[3]=old
+                a.feedback[3]=[old-sign*pending,0,effort,0,0,pending]
+                a.current_load[3]=effort
+                q=a.goal[:]
+                q[0]+=1
+                q[3]+=sign*3
+                show.send(q)
+                self.assertEqual(a.goal[0],q[0])
+                self.assertEqual(a.goal[3],old+sign*allowed)
+                q[3]=a.goal[3]-sign
+                show.send(q)
+                self.assertEqual(a.goal[3],old+sign*(allowed-1))
+
     def test_face_above_and_below_drives_pitch_with_shoulders_visible(self):
         from scenes import AXIS
         a=Arm()
@@ -1106,9 +1367,16 @@ class ContactSceneTest(unittest.TestCase):
 
     def test_restart_from_live_desktop(self):
         h=dict(torque_on=[1]*5,locked=[1]*5,actual_caps=[1000]*5,raw_goals=READ[:],
-               ticks=DESK[:],feedback=[[v,0,0,0,0,0] for v in READ])
+               ticks=DESK[:],feedback=[[v,0,0,0,0,0] for v in READ],temps=[23,25,35,25,25])
         at_desk(h)
         daily_start(h)
+        for t in (40,42,45,47,50,59):
+            daily_start(dict(h,temps=[t]*5))
+        for temps in (None,[],[23,25,60,25,25],[23,25,61,25,25],[23,25,0,25,25]):
+            hot=dict(h,temps=temps)
+            at_desk(hot)
+            with self.assertRaisesRegex(RuntimeError,'temperature outside demo range'):
+                daily_start(hot)
         h['torque_on'][2]=0
         with self.assertRaises(RuntimeError):
             daily_start(h)

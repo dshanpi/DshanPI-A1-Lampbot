@@ -340,6 +340,8 @@ def main():
     startup_scene=os.environ.get('LAMP_STARTUP_SCENE','')
     welcome=StartupLight(startup_scene,ROOT,Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
                          boot,boot_revision,start,time.time())
+    if welcome.arm:
+        light(fd,boot['color'],0)
     opening=not startup_scene and (boot['mode']=='on' or (
         boot['mode']=='auto' and not scene_status() and boot.get('intent') in ('smart','read')))
     try:
@@ -356,10 +358,12 @@ def main():
             kind=''
             rot=0
             act=scene_status()
-            c=welcome.apply(c,revision,act,t)
+            c=welcome.apply(c,revision,act,time.monotonic(),time.time())
             # Use monotonic elapsed time for the ephemeral scene's wall-clock API.
             wall=welcome.wall+(t-welcome.start) if welcome.scene else time.time()
             need_camera,_=light_policy(c,act,wall)
+            if welcome.arm and not welcome.arm.done.is_set():
+                need_camera=welcome.arm.camera
             if welcome.scene=='meet' and t-welcome.start<4.:
                 need_camera=False
             need_camera=hello.camera(c,t) or need_camera
@@ -443,6 +447,7 @@ def main():
                 level=min(level,prior[1]+2)
             timed=program(c,wall)
             if timed is not None:_,tint,level,_=timed
+            if welcome.arm and welcome.arm.dark:level=0
             smooth=bool(timed or (c['mode']=='on' and not hello.phase and not opening))
             pixels=fade.update(rgb(tint,level,COLORS),t,smooth)
             wall=welcome.wall+(t-welcome.start) if welcome.scene else time.time()
@@ -489,7 +494,8 @@ def main():
                    mood=key,reactions=reaction.count,pixel_updates=pattern_writes,
                    meet_phase=reaction.phase,meet_greeted=reaction.greeted,
                    pixels_varied=buf!=buf[:3]*35,pose_hand=bool(present and getattr(model,'raised',False)),
-                   motion_fault=h.get('reason','') if h.get('phase')=='fault_hold' else h.get('pan_fault',''),camera_fault=err))
+                   motion_fault=h.get('reason','') if h.get('phase')=='fault_hold' else h.get('pan_fault',''),camera_fault=err,
+                   **(welcome.arm.report(t) if welcome.arm else {})))
             # During attention, include inference in the frame budget.
             if cap and focus:
                 stop.wait(max(.005,.045-(time.monotonic()-frame_start)))

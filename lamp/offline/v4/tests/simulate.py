@@ -48,8 +48,10 @@ def image(t,yaw,world):
     dx=1.28*(yaw-world)
     point=[.5+dx*x/sum(y*y for y in AXIS)/w for x,w in zip(AXIS,(640,360))]
     return dict(valid=True,count=5,stamp=t-.045,rotation=270,kind='shoulders',point=point,confidence=.92)
-def simulate(style='greet',fold=False,folded=False,seconds=60,person=True,dip=False,log=None):
-    a,c,r=start(style,fold,folded,seconds)
+def simulate(style='greet',fold=False,folded=False,seconds=60,person=True,dip=False,log=None,*,initial=start,observe=None):
+    a,c,r=initial(style,fold,folded,seconds)
+    if type(a) is not Arm:
+        raise TypeError('simulation requires virtual joints')
     d={}
     errors=[]
     missed=False
@@ -68,6 +70,8 @@ def simulate(style='greet',fold=False,folded=False,seconds=60,person=True,dip=Fa
             r.recheck(t,4,4.6,[(i,5.2,23,0,0) for i in [33,61,86]])
             missed=True
         r.tick(t,d)
+        if observe:
+            observe(t, a, c)
         frames.append((round(t,4),c.phase,*a.goal))
         if r.finished:break
     assert r.finished and c.phase=='read' and diff(a.pos,DESK)<=22 and a.torque==[1]*5

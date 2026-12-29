@@ -4,6 +4,7 @@ No device discovery or opening, no torque command, no autostart.
 from trajectory4 import (DESK,LOOK,FOLD,FOLDED,LEFT,RIGHT,HIGH,READ,CAPS,PROFILES,
                          Curve,rise,fold,expression,ramp,diff)
 from lamp_arm import within,guard,clamp,WRIST5_LOW_ALARM_RAW
+from desk_thermal4 import valid_desk_temperatures
 from trajectory4 import GAZE,GAZE_FEEDBACK,from_raised_wrist,desk_to_look
 from pan4 import PanFollow
 from scenes import error
@@ -119,15 +120,24 @@ def wrist_reviewable(axis, volts, confirming):
             or axis == 4 and 4.5 <= volts < upper)
 
 
-def health(a):
+def check_joint_feedback(a):
     guard(tuple(a.ids)==(1,2,3,4,5) and a.torque[:5]==[1]*5 and (a.active_caps==[900]*5 or getattr(a,'stock_verified',False) and a.active_caps==[1000]*5),'held five only')
     guard(all(x[4]==0 for x in a.feedback) and not a.hold and not a.warning and not a.expected,'joint alarm')
-    guard(valid_joint_temperatures(a.temp,getattr(a,"elbow_support_reviewed",False),
-                                   getattr(a,"elbow_support_only",False)) and 4.9<=min(a.volts)<=max(a.volts)<=5.9,'check temperature/supply')
     guard(within(a.pos) and within(a.goal),'calibration')
     guard(all(abs(x-y)<=n for x,y,n in zip(a.pos,a.goal,(23,34,60,34,17))),'following error')
     guard(all(x<n for x,n in zip(a.current_load,(156,265,485,245,145))),'load')
     guard(all(abs(r[0]-v)<=12 for r,v in zip(a.feedback,a.goal)),'servo reference')
+
+
+def health(a):
+    check_joint_feedback(a)
+    if getattr(a,'desk_temp_limit',None) is not None:
+        guard(valid_desk_temperatures(a.temp),'temperature outside demo range')
+    else:
+        guard(valid_joint_temperatures(a.temp,getattr(a,"elbow_support_reviewed",False),
+                                       getattr(a,"elbow_support_only",False)),'check temperature/supply')
+    guard(4.9<=min(a.volts)<=max(a.volts)<=5.9,'check temperature/supply')
+
 
 class WristNods:
     """Count measured pitch down/up cycles on this one commanded greeting."""
@@ -295,7 +305,7 @@ class Show:
         self.c.queue=[]
         self.path=None
         self.follow.stop_motion()
-    def recheck(self,t,axis,volts,samples,*,separate_verified_pitch=False):
+    def recheck(self,t,axis,volts,samples,*,separate_verified_pitch=False,held_pitch_repeat=False):
         """The bus owner freezes the command and independently obtains three replies."""
         try:
             guard(not self.blocked and not self.finished,'recurring voltage')
@@ -303,10 +313,13 @@ class Show:
             fixed=waiting is not None and waiting['goals']==self.a.goal
             if axis==4 and volts<4.9 and not fixed:
                 guard((t-self.last_wrist4_review>=2. or separate_verified_pitch) and
-                      (not self.confirm or 4 not in self.review_axes),
+                      (not self.confirm or 4 not in self.review_axes) or
+                      (held_pitch_repeat and self.confirm==1 and self.review_axes=={4}
+                       and volts==4.8 and self.c.phase=='notice' and self.a.goal==self.review_goals),
                       'recurring voltage')
             guard(wrist_reviewable(axis,volts,self.confirm) and len(samples)==3 and
-                  all(5.0<=v<=5.9 and 0<h<38 and not err for ms,v,h,err,_ in samples)
+                  all(5.0<=v<=5.9 and 0<h<getattr(self.a,'desk_temp_limit',38) and not err
+                      for ms,v,h,err,_ in samples)
                   and 0<samples[0][0]<samples[1][0]<samples[2][0]<=250,'unconfirmed voltage')
             if self.confirm:
                 guard(t-self.review_started<4.,'wrist voltage failed to stabilize')
@@ -320,21 +333,23 @@ class Show:
             if axis==5 and 5 not in self.review_axes:self.review_wrist_error=abs(self.a.pos[4]-self.a.goal[4])
             if axis==4:self.last_wrist4_review=t
             self.review_axes.add(axis)
-            self.confirm=12
-            self.recovery.pause(self.c.phase in ('rise','to_read'),self.a.goal,self.a.pos)
-            if self.arrival_speeds:self.arrival_speeds=ArrivalSpeeds(self.a.goal,t)
-            self.follow.stop_motion()
-            # A bus hold freezes motors. A camera-aware tracker can still
-            # use its recent, already confirmed sightings at the deadline.
-            if not (getattr(self,'overlap_tracking_scans',False) and self.c.phase=='notice'
-                    and not self.waiting_person and self.confirmed_person(t)):
-                self.seen.clear()
-            self.arrival=None
-            self.last=t
-            self.scale=0.
+            self.begin_feedback_hold(t)
         except Exception as exc:
             self.stop(exc)
             raise
+    def begin_feedback_hold(self,t):
+        self.confirm=12
+        self.recovery.pause(self.c.phase in ('rise','to_read'),self.a.goal,self.a.pos)
+        if self.arrival_speeds:self.arrival_speeds=ArrivalSpeeds(self.a.goal,t)
+        self.follow.stop_motion()
+        # A bus hold freezes motors. A camera-aware tracker can still
+        # use its recent, already confirmed sightings at the deadline.
+        if not (getattr(self,'overlap_tracking_scans',False) and self.c.phase=='notice'
+                and not self.waiting_person and self.confirmed_person(t)):
+            self.seen.clear()
+        self.arrival=None
+        self.last=t
+        self.scale=0.
     def rise_clearance(self,pos,goal):
         return pos[1]>=1200 and pos[3]<2700
 

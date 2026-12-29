@@ -1,0 +1,940 @@
+[
+  {
+    "case": "warm_lift",
+    "log": "desk-contact-1798527391379420194.jsonl",
+    "sha256": "f2a0df033246f72b3f3f1955eda11054509e3f12062110bca1ae3633608d909f",
+    "rows": 471,
+    "terminal_stages": [
+      "park_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2215,
+        1505,
+        2166,
+        2672,
+        2594
+      ],
+      "raw_goals": [
+        2217,
+        1485,
+        2160,
+        2655,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        24,
+        168,
+        56,
+        144,
+        24
+      ],
+      "temps": [
+        25,
+        29,
+        40,
+        27,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.2,
+        5.2,
+        5.2,
+        5.2
+      ]
+    },
+    "wrist_low_readings": {}
+  },
+  {
+    "case": "wrist_only",
+    "log": "desk-contact-1798527723209209411.jsonl",
+    "sha256": "92d5f8e0043ee822ad45857d22236fc50bda8d875fa3dd20d09ef1978a9df2c2",
+    "rows": 3652,
+    "terminal_stages": [
+      "look_only_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2217,
+        1500,
+        2166,
+        2657,
+        2588
+      ],
+      "raw_goals": [
+        2217,
+        1485,
+        2160,
+        2655,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        0,
+        128,
+        56,
+        24,
+        40
+      ],
+      "temps": [
+        25,
+        31,
+        35,
+        29,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.2,
+        5.2,
+        5.2,
+        5.2
+      ]
+    },
+    "tracking": {
+      "source": "generated_moving_face",
+      "duration_s": 59.99,
+      "wrist": {
+        "turns": 14,
+        "unresolved": 0,
+        "pauses_100ms": 15,
+        "longest_ms": 291.2,
+        "unresolved_windows": [],
+        "response_max_ms": 472
+      },
+      "resolved_response": {
+        "count": 14,
+        "unresolved": 0,
+        "median_ms": 242,
+        "max_ms": 472
+      },
+      "moving_face_pauses": {
+        "count": 17,
+        "max_ms": 261,
+        "total_s": 2.22
+      },
+      "peak_load": 226,
+      "held_drift_frames": 0,
+      "rechecks": {
+        "count": 10,
+        "max_ms": 87,
+        "total_s": 0.84,
+        "incomplete": false
+      }
+    },
+    "wrist_low_readings": {
+      "4": 4.7,
+      "5": 4.2
+    }
+  },
+  {
+    "case": "search",
+    "log": "desk-contact-1798528031817372138.jsonl",
+    "sha256": "9b1ffd53c823e302443190053bb3cd2d7fb6f1ee253c16d0f11508501a7ce7be",
+    "rows": 2858,
+    "terminal_stages": [
+      "desk_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2077,
+        1750,
+        2042,
+        3173,
+        2596
+      ],
+      "raw_goals": [
+        2080,
+        1744,
+        2006,
+        3171,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        32,
+        56,
+        296,
+        24,
+        40
+      ],
+      "temps": [
+        25,
+        31,
+        32,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.2,
+        5.1,
+        5.2,
+        5.2
+      ]
+    },
+    "return": {
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": true,
+      "duration_s": 5.463,
+      "start_temp": 32,
+      "first_3_ms": 1188,
+      "middle": {
+        "max_ms": 364,
+        "total_200ms": 1454
+      },
+      "travel": {
+        "max_ms": 364,
+        "total_200ms": 931
+      },
+      "longest_travel_hold": {
+        "tick": 2062,
+        "samples": 19,
+        "duration_ms": 364,
+        "reference": [
+          2028,
+          2016
+        ],
+        "goal": [
+          2028,
+          2016
+        ],
+        "load": [
+          280,
+          380
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 110,
+      "peak_gap": 47,
+      "peak_current_raw": 67,
+      "peak_load": 388,
+      "min_elbow_v": 5.0
+    },
+    "wrist_low_readings": {
+      "4": 4.7,
+      "5": 4.3
+    }
+  },
+  {
+    "case": "trial_a",
+    "log": "desk-contact-1798528155251633265.jsonl",
+    "sha256": "14bc558872371201cd29a29d6ab099094237a143a91a40d6ae6ecbb475676207",
+    "rows": 4331,
+    "terminal_stages": [
+      "desk_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2081,
+        1751,
+        2044,
+        3173,
+        2590
+      ],
+      "raw_goals": [
+        2080,
+        1744,
+        2006,
+        3171,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        0,
+        64,
+        312,
+        24,
+        24
+      ],
+      "temps": [
+        26,
+        31,
+        32,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.2,
+        5.1,
+        5.2,
+        5.2
+      ]
+    },
+    "return": {
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": true,
+      "duration_s": 5.416,
+      "start_temp": 32,
+      "first_3_ms": 1045,
+      "middle": {
+        "max_ms": 282,
+        "total_200ms": 1213
+      },
+      "travel": {
+        "max_ms": 282,
+        "total_200ms": 1012
+      },
+      "longest_travel_hold": {
+        "tick": 2079,
+        "samples": 15,
+        "duration_ms": 282,
+        "reference": [
+          2042,
+          2033
+        ],
+        "goal": [
+          2042,
+          2033
+        ],
+        "load": [
+          304,
+          376
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 115,
+      "peak_gap": 51,
+      "peak_current_raw": 74,
+      "peak_load": 420,
+      "min_elbow_v": 5.0
+    },
+    "tracking": {
+      "source": "generated_moving_face",
+      "duration_s": 59.993,
+      "wrist": {
+        "turns": 14,
+        "unresolved": 0,
+        "pauses_100ms": 14,
+        "longest_ms": 359.4,
+        "unresolved_windows": [],
+        "response_max_ms": 400
+      },
+      "resolved_response": {
+        "count": 14,
+        "unresolved": 0,
+        "median_ms": 241,
+        "max_ms": 400
+      },
+      "moving_face_pauses": {
+        "count": 17,
+        "max_ms": 222,
+        "total_s": 2.14
+      },
+      "peak_load": 232,
+      "held_drift_frames": 0,
+      "rechecks": {
+        "count": 9,
+        "max_ms": 88,
+        "total_s": 0.76,
+        "incomplete": false
+      }
+    },
+    "wrist_low_readings": {
+      "4": 4.7,
+      "5": 4.4
+    }
+  },
+  {
+    "case": "trial_b",
+    "log": "desk-contact-1798528283605713667.jsonl",
+    "sha256": "7cd93fc317a6541ec3f956cefeb6f8205226404bcd3441edef7cccbb5e839f38",
+    "rows": 4397,
+    "terminal_stages": [
+      "desk_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2079,
+        1751,
+        2042,
+        3173,
+        2590
+      ],
+      "raw_goals": [
+        2080,
+        1744,
+        2006,
+        3171,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        0,
+        64,
+        296,
+        24,
+        24
+      ],
+      "temps": [
+        26,
+        31,
+        32,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.1,
+        5.1,
+        5.2,
+        5.2
+      ]
+    },
+    "return": {
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": false,
+      "completed_return": true,
+      "duration_s": 5.49,
+      "start_temp": 32,
+      "first_3_ms": 1006,
+      "middle": {
+        "max_ms": 343,
+        "total_200ms": 1630
+      },
+      "travel": {
+        "max_ms": 343,
+        "total_200ms": 1429
+      },
+      "longest_travel_hold": {
+        "tick": 2132,
+        "samples": 18,
+        "duration_ms": 343,
+        "reference": [
+          2094,
+          2082
+        ],
+        "goal": [
+          2094,
+          2082
+        ],
+        "load": [
+          312,
+          408
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 26,
+      "peak_gap": 52,
+      "peak_current_raw": 75,
+      "peak_load": 428,
+      "min_elbow_v": 4.9
+    },
+    "tracking": {
+      "source": "generated_moving_face",
+      "duration_s": 59.978,
+      "wrist": {
+        "turns": 15,
+        "unresolved": 1,
+        "pauses_100ms": 14,
+        "longest_ms": 307.4,
+        "unresolved_windows": [
+          {
+            "start_s": 59.36,
+            "window_ms": 620,
+            "pauses_100ms": 1,
+            "longest_ms": 620
+          }
+        ],
+        "response_max_ms": 389
+      },
+      "resolved_response": {
+        "count": 14,
+        "unresolved": 1,
+        "median_ms": 232,
+        "max_ms": 389
+      },
+      "moving_face_pauses": {
+        "count": 18,
+        "max_ms": 282,
+        "total_s": 2.4
+      },
+      "peak_load": 226,
+      "held_drift_frames": 0,
+      "rechecks": {
+        "count": 12,
+        "max_ms": 291,
+        "total_s": 1.22,
+        "incomplete": false
+      }
+    },
+    "wrist_low_readings": {
+      "4": 4.6,
+      "5": 4.4
+    }
+  },
+  {
+    "case": "trial_c",
+    "log": "desk-contact-1798528545451155635.jsonl",
+    "sha256": "037288e696908bbf7107e0faaf7b4af5a7dedb67844938bd693480ec19726aa6",
+    "rows": 4238,
+    "terminal_stages": [
+      "final_readback",
+      "stopped"
+    ],
+    "final": {
+      "ticks": [
+        2130,
+        1656,
+        2130,
+        2945,
+        2590
+      ],
+      "raw_goals": [
+        2132,
+        1656,
+        2097,
+        2968,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        24,
+        48,
+        396,
+        0,
+        24
+      ],
+      "temps": [
+        26,
+        30,
+        34,
+        29,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.1,
+        5.1,
+        5.1,
+        5.1
+      ]
+    },
+    "return": {
+      "result": "stopped",
+      "reason": "elbow failed to break away",
+      "return_only": false,
+      "completed_return": false,
+      "duration_s": 2.948,
+      "start_temp": 34,
+      "first_3_ms": 1168,
+      "middle": {
+        "max_ms": 632,
+        "total_200ms": 893
+      },
+      "travel": {
+        "max_ms": 632,
+        "total_200ms": 632
+      },
+      "longest_travel_hold": {
+        "tick": 2130,
+        "samples": 28,
+        "duration_ms": 632,
+        "reference": [
+          2083,
+          2078
+        ],
+        "goal": [
+          2083,
+          2078
+        ],
+        "load": [
+          380,
+          424
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 110,
+      "peak_gap": 52,
+      "peak_current_raw": 77,
+      "peak_load": 428,
+      "min_elbow_v": 5.0
+    },
+    "tracking": {
+      "source": "generated_moving_face",
+      "duration_s": 59.998,
+      "wrist": {
+        "turns": 14,
+        "unresolved": 0,
+        "pauses_100ms": 14,
+        "longest_ms": 269.5,
+        "unresolved_windows": [],
+        "response_max_ms": 302
+      },
+      "resolved_response": {
+        "count": 14,
+        "unresolved": 0,
+        "median_ms": 242,
+        "max_ms": 302
+      },
+      "moving_face_pauses": {
+        "count": 19,
+        "max_ms": 262,
+        "total_s": 2.76
+      },
+      "peak_load": 234,
+      "held_drift_frames": 0,
+      "rechecks": {
+        "count": 11,
+        "max_ms": 90,
+        "total_s": 0.95,
+        "incomplete": false
+      }
+    },
+    "wrist_low_readings": {
+      "4": 4.5,
+      "5": 4.3
+    }
+  },
+  {
+    "case": "support_1",
+    "log": "desk-contact-1798528773106600835.jsonl",
+    "sha256": "21cf7f02c67792b6e8c1c0f793a41d21feef84478f7bd81074dd2a95dd20721a",
+    "rows": 214,
+    "terminal_stages": [
+      "support_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2122,
+        1672,
+        2130,
+        3016,
+        2590
+      ],
+      "raw_goals": [
+        2121,
+        1667,
+        2108,
+        3017,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        0,
+        48,
+        184,
+        0,
+        24
+      ],
+      "temps": [
+        27,
+        30,
+        34,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.2,
+        5.2,
+        5.2,
+        5.2
+      ]
+    },
+    "wrist_low_readings": {}
+  },
+  {
+    "case": "recovery_1",
+    "log": "desk-contact-1798528807044633198.jsonl",
+    "sha256": "7dea9c28e726a35e07566ae746e9f7a8a2e54fe3056add778b1ff7471a9a9a68",
+    "rows": 123,
+    "terminal_stages": [
+      "final_readback",
+      "stopped"
+    ],
+    "final": {
+      "ticks": [
+        2114,
+        1694,
+        2130,
+        3061,
+        2590
+      ],
+      "raw_goals": [
+        2110,
+        1688,
+        2097,
+        3059,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        40,
+        56,
+        396,
+        24,
+        24
+      ],
+      "temps": [
+        26,
+        30,
+        34,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.1,
+        5.1,
+        5.1,
+        5.2
+      ]
+    },
+    "return": {
+      "result": "stopped",
+      "reason": "elbow failed to break away",
+      "return_only": true,
+      "completed_return": false,
+      "duration_s": 2.116,
+      "start_temp": 34,
+      "first_3_ms": null,
+      "middle": {
+        "max_ms": 2116,
+        "total_200ms": 2116
+      },
+      "travel": {
+        "max_ms": 2116,
+        "total_200ms": 2116
+      },
+      "longest_travel_hold": {
+        "tick": 2130,
+        "samples": 106,
+        "duration_ms": 2116,
+        "reference": [
+          2108,
+          2078
+        ],
+        "goal": [
+          2108,
+          2078
+        ],
+        "load": [
+          184,
+          424
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 25,
+      "peak_gap": 52,
+      "peak_current_raw": 75,
+      "peak_load": 428,
+      "min_elbow_v": 5.0
+    },
+    "wrist_low_readings": {}
+  },
+  {
+    "case": "support_2",
+    "log": "desk-contact-1798529025563922041.jsonl",
+    "sha256": "7dd1ebd590fbacf0f70eb8b2596e89157916273bd0251d63dfca2a21ab4461f3",
+    "rows": 190,
+    "terminal_stages": [
+      "support_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2112,
+        1696,
+        2123,
+        3047,
+        2590
+      ],
+      "raw_goals": [
+        2116,
+        1675,
+        2103,
+        3033,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        40,
+        176,
+        168,
+        120,
+        24
+      ],
+      "temps": [
+        26,
+        30,
+        35,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.1,
+        5.2,
+        5.2,
+        5.2
+      ]
+    },
+    "wrist_low_readings": {
+      "4": 4.8
+    }
+  },
+  {
+    "case": "recovery_2",
+    "log": "desk-contact-1798529087331137655.jsonl",
+    "sha256": "4891421fae5a3d92bf4666ab8eb00459c620e89675e484767a68280e8b1f2ed7",
+    "rows": 291,
+    "terminal_stages": [
+      "desk_verified",
+      "final_readback"
+    ],
+    "final": {
+      "ticks": [
+        2079,
+        1750,
+        2048,
+        3171,
+        2590
+      ],
+      "raw_goals": [
+        2080,
+        1744,
+        2006,
+        3171,
+        2592
+      ],
+      "torque_on": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "load": [
+        0,
+        56,
+        344,
+        0,
+        24
+      ],
+      "temps": [
+        26,
+        30,
+        35,
+        28,
+        28
+      ],
+      "volts": [
+        5.2,
+        5.2,
+        5.1,
+        5.2,
+        5.2
+      ]
+    },
+    "return": {
+      "result": "desk_verified",
+      "reason": null,
+      "return_only": true,
+      "completed_return": false,
+      "duration_s": 5.573,
+      "start_temp": 35,
+      "first_3_ms": 1474,
+      "middle": {
+        "max_ms": 1433,
+        "total_200ms": 3106
+      },
+      "travel": {
+        "max_ms": 1433,
+        "total_200ms": 3106
+      },
+      "longest_travel_hold": {
+        "tick": 2123,
+        "samples": 72,
+        "duration_ms": 1433,
+        "reference": [
+          2103,
+          2077
+        ],
+        "goal": [
+          2103,
+          2077
+        ],
+        "load": [
+          168,
+          376
+        ]
+      },
+      "torque_on": true,
+      "max_sample_gap_ms": 28,
+      "peak_gap": 48,
+      "peak_current_raw": 64,
+      "peak_load": 396,
+      "min_elbow_v": 5.1
+    },
+    "wrist_low_readings": {}
+  }
+]
