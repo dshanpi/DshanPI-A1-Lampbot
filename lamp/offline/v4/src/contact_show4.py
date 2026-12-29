@@ -640,7 +640,15 @@ class FromLook(Show):
                 self.last_extended_pitch=t
             # Still require all twelve checks after the latest trigger. The
             # first two already ran on the held bus between its short reads.
-            self.scan_review_period=.010 if verified_repeat else .020
+            if verified_repeat:
+                self.scan_review_period=.010
+            elif extended and fresh_pair:
+                # This is a separate recovered mild pitch sample after
+                # motion resumed. Keep the twelve scans and final owner
+                # checks, with an 80 Hz cadence. A third dip still latches.
+                self.scan_review_period=.0125
+            else:
+                self.scan_review_period=.020
             return
         if clean_wrist:
             # Two distinct five-axis snapshots may already have been taken in

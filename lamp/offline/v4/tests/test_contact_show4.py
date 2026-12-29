@@ -692,8 +692,9 @@ class ContactSceneTest(unittest.TestCase):
         self.assertFalse(show.confirm)
         trigger(1.10)
         self.assertEqual(show.confirm,10)
+        self.assertEqual(show.scan_review_period,.0125)
         for n in range(10):
-            show.run(1.19+.02*n,{})
+            show.run(1.19+show.scan_review_period*n,{})
         self.assertFalse(show.confirm)
         with self.assertRaisesRegex(RuntimeError,'recurring voltage'):
             trigger(2.25)
