@@ -635,7 +635,11 @@ class FromLook(Show):
                     take_up=(self.last-turned<=.22 and feedback<(4 if wrist else 2)
                              and direction*shaft_speed<8. and 0<travel<=(8 if wrist else 5))
                     if not take_up:
-                        speed=min(speed,last_speed+max(1,round(rate*gap)))
+                        # While no packet was needed the shaft could already
+                        # cross this target. Don't spend several idle ticks'
+                        # worth of acceleration on its first one-count update.
+                        rise_time=min(gap,.020) if travel<=0 else gap
+                        speed=min(speed,last_speed+max(1,round(rate*rise_time)))
                     # A low speed word can also park the interpolator in the
                     # middle of a sweep. Ease that drop only while the target
                     # is still ahead and the shaft is below the requested pace.

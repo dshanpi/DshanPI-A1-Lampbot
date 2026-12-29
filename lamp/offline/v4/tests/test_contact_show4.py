@@ -850,6 +850,24 @@ class ContactSceneTest(unittest.TestCase):
                 expected=(78,90) if ahead<0 else (37,39)
                 self.assertEqual((words[1][3],words[4][3]),expected,(direction,ahead))
 
+    def test_late_one_tick_packet_does_not_bank_unused_acceleration(self):
+        a=Arm()
+        a.goal=HIGH[:]
+        a.update()
+        c=SimpleNamespace(a=a,phase='read',queue=[],reason='',valid_samples=0,pan_steps=0,greeted=False)
+        show=FromLook(c,0.,'greet',60)
+        c.phase='notice'
+        show.cue_path=None
+        show.last=1.10
+        q=a.goal[:]
+        q[0]-=1
+        a.pos[0]=q[0]-1
+        a.feedback[0][0]=a.goal[0]
+        show.follow_speed_words={1:(1.,a.goal[0],-1,36,.50)}
+        self.assertEqual(show.smooth_follow_words(q,{1:61})[1][3],41)
+        a.pos[0]=q[0]+1
+        self.assertEqual(show.smooth_follow_words(q,{1:61})[1][3],61)
+
     def test_word_drop_eases_only_for_a_lagging_shaft_and_obeys_caller_cap(self):
         a=Arm()
         a.goal=HIGH[:]
